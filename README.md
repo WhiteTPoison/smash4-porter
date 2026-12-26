@@ -1,4 +1,4 @@
-<img src="assets/logo.png" width="96" align="right" alt="">
+<img src="assets/logo.png" width="96" alt="">
 
 # Smash 4 Porter
 
