@@ -1,0 +1,93 @@
+<img src="assets/logo.png" width="96" align="right" alt="">
+
+# Smash 4 Porter
+
+Converts a Smash 4 (Wii U) character onto a Brawl character: model, textures, costumes, animations, hitboxes, throws, stats, and basic projectiles. Runs on Windows, Mac, and Linux.
+
+![Robin replacing Marth in Project+](docs/robin.gif)
+
+There is nothing to install. Unpack the download and run it. Settings are kept in a `data` folder next to the program, so the whole folder can be moved or deleted.
+
+You need your own dumps of both games. No game files are included here.
+
+- Smash 4: a .wua, or the extracted `content` folder with the update installed over it.
+- Brawl: a character folder from an extracted disc, for example `fighter/mario`. In Dolphin, right click the game, Properties, Filesystem, and extract the `fighter` folder. For a mod like Project+, copy the disc's folder first and put the mod's files for that character over it, since mods only include what they change.
+
+## Using it
+
+1. File > Open Smash 4 dump.
+2. File > Open Brawl character folder. This is the character that gets replaced.
+3. Pick a character and an animation. Drag to rotate, right drag to pan, wheel to zoom. The Costume box switches both views.
+4. Convert and pick an output folder.
+
+![Switching costumes in the preview](docs/costumes.gif)
+
+The converted files have the same names as the originals and go over them. All costumes are converted, whichever one is showing. If the Brawl character has fewer slots, the rest are saved in a folder called `more costumes`.
+
+![A conversion running](docs/converting.gif)
+
+![All eight Bowser Jr. costumes in the game](docs/bowserjr.png)
+
+The left view shows the model roughly the way Smash 4 draws it, with the lights and reflections of Battlefield read from your dump. The right view shows the converted files the way Brawl draws them, with Brawl's Battlefield lights. Use it to see what a character will look like before putting it in the game.
+
+Some characters have spare meshes that switch during a move, like Duck Hunt's folded and open wings. The game's files only number these switches, so the code guesses which mesh is which. If something shows at the wrong time, change it under Meshes. The change is remembered for that character.
+
+On a Mac the executable isn't signed by a registered developer, so the first time you have to right click it and choose Open. If the Mac still refuses, allow it under System Settings, Privacy & Security.
+
+On Linux it needs the X11 libraries most desktops already have. On Debian and Ubuntu: `sudo apt install libx11-6 libxft2 libxss1 libfontconfig1`.
+
+## What only converts partly
+
+- Projectiles fly with the right model and hitbox, but the path is an estimate because Smash 4 keeps it in code. They also disappear when the move ends, and don't stop at walls. Projectiles that are only an effect in Smash 4 become a plain ball.
+- The up special gets a generic rise if Smash 4 moves the character in code instead of in the animation.
+- Walk, run, jump, fall, weight, and landing lag are Smash 4's numbers, so the character falls faster than most of Brawl's cast. Extra jumps stay with characters that have them in Brawl.
+
+## What doesn't convert
+
+- Specials that need their own code, like counters, reflectors, traps, and command grabs. The animation plays and any hitboxes work.
+- Final Smash.
+- Sounds and menu art are saved as .wav and .png. They still have to go into the sound bank and menu files.
+
+`notes.txt` in the output folder lists what was left out for that character.
+
+## Command line
+
+    smash4porter <dump> list
+    smash4porter <dump> convert <character> <brawl character folder> <output folder>
+
+## Building
+
+You need Go 1.27 installed for below command to work.
+
+    go build ./cmd/smash4porter
+
+`build/package.sh` makes the same packages as the release page, for example `build/package.sh linux amd64`. GitHub builds all of them on every push to master and every pull request. A tag that starts with `v` also publishes a release, with the notes from CHANGELOG.md.
+
+## Credits
+
+Code this borrows from:
+
+- [Smash Forge](https://github.com/jam1garner/Smash-Forge) by jam1garner and contributors. The Smash 4 preview follows the formulas in its character shader, and the lighting file and parameter names come from its source and labels. See `licenses/smash-forge.txt`.
+
+References for the formats and for how the games draw things. None of their code is used here:
+
+- [BrawlCrate](https://github.com/soopercool101/BrawlCrate) by soopercool101 and contributors, and BrawlBox by Kryal and BlackJax96 before them, for the model, texture, animation, archive, and attribute layouts.
+- [PSA2](https://github.com/a-r-t/psa2) by a-r-t, and Project Smash Attacks by Phantom Wings, for the moveset file and event ids.
+- The OpenSA wiki by Dantarion, for the moveset layout.
+- KingJigglypuff, for the fighter parameter labels in Smash Forge.
+- [ZArchive](https://github.com/Exzap/ZArchive) by Exzap, for the .wua format.
+- [Dolphin](https://github.com/dolphin-emu/dolphin), for how the Wii lights and blends work.
+- [Cemu](https://github.com/cemu-project/Cemu) and its [graphic packs](https://github.com/cemu-project/cemu_graphic_packs), for how Smash 4 finishes a frame, and AMD's AddrLib for the texture tiling.
+- [SmashWiki](https://www.ssbwiki.com), whose screenshots were used to compare the previews' with the games'.
+
+Libraries:
+
+- [tk9.0](https://gitlab.com/cznic/tk9.0) by Jan Mercl and the other modernc.org packages it uses, for the window, and [Tcl/Tk](https://www.tcl-lang.org) underneath.
+- [purego](https://github.com/ebitengine/purego) by the Ebitengine authors.
+- [compress](https://github.com/klauspost/compress) by Klaus Post, for zstd.
+- [imaging](https://github.com/disintegration/imaging) by Grigory Dryapak, and the golang.org/x packages by the Go authors.
+- [rsrc](https://github.com/akavel/rsrc) by Mateusz Czaplinski, to put the icon in the Windows program.
+
+Their licenses are in the `licenses` folder of every download.
+
+Super Smash Bros. belongs to Nintendo. This is a fan project and has nothing to do with them.

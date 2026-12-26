@@ -1,0 +1,43 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"smash4-porter/internal/fighter"
+)
+
+type settings struct {
+	Game  string                   `json:"smash4"`
+	Base  string                   `json:"brawl"`
+	Out   string                   `json:"output"`
+	Parts map[string]fighter.Parts `json:"meshes"`
+}
+
+func settingsFile() string {
+	if d := dataDir(); d != "" {
+		return filepath.Join(d, "settings.json")
+	}
+	d, err := os.UserConfigDir()
+	if err != nil {
+		d = "."
+	}
+	return filepath.Join(d, "Smash 4 Porter", "settings.json")
+}
+
+func loadSettings() (s settings) {
+	if b, err := os.ReadFile(settingsFile()); err == nil {
+		json.Unmarshal(b, &s)
+	}
+	if s.Parts == nil {
+		s.Parts = map[string]fighter.Parts{}
+	}
+	return
+}
+
+func (s *settings) save() {
+	b, _ := json.MarshalIndent(s, "", "  ")
+	os.MkdirAll(filepath.Dir(settingsFile()), 0o755)
+	os.WriteFile(settingsFile(), b, 0o644)
+}
