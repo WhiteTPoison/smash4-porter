@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -40,7 +41,7 @@ var moves = map[string][]string{
 	"AttackS4S": {"attacks4", "attacks4s"}, "AttackS4Hi": {"attacks4hi", "attacks4"}, "AttackS4Lw": {"attacks4lw", "attacks4"},
 	"AttackHi4": {"attackhi4"}, "AttackLw4": {"attacklw4"},
 	"AttackAirN": {"attackairn"}, "AttackAirF": {"attackairf"}, "AttackAirB": {"attackairb"}, "AttackAirHi": {"attackairhi"}, "AttackAirLw": {"attackairlw"},
-	"DownAttackU": {"downattacku"}, "DownAttackD": {"downattackd"}, "SlipAttack": {"slipattack"},
+	"DownAttackU": {"downattacku"}, "DownAttackD": {"downattackd"}, "SlipAttack": {"slipattack"}, "CatchAttack": {"catchattack"},
 	"CliffAttackQuick": {"cliffattackquick"}, "CliffAttackSlow": {"cliffattackquick"},
 }
 
@@ -56,6 +57,7 @@ type Moves struct {
 	at     map[string]int
 	subs   []string
 	weapon *fighter.Shot
+	done   map[int]bool
 }
 
 func (v *Moves) say(f string, a ...any) { v.Log = append(v.Log, fmt.Sprintf(f, a...)) }
@@ -67,6 +69,8 @@ func (v *Moves) Convert() (err error) {
 		}
 	}()
 	v.at = map[string]int{}
+	v.done = map[int]bool{}
+	old := len(v.Set.Data)
 	for i, b := range v.M.Bones {
 		v.at[b.Name] = i
 	}
@@ -84,11 +88,15 @@ func (v *Moves) Convert() (err error) {
 	v.Set.Renumber(to)
 	v.subs = v.Set.Subactions()
 	v.stats()
+	v.hurtboxes()
 	v.normals()
 	v.throws()
 	v.specials()
+	v.finish()
 	v.retimeScripts()
+	v.voices()
 	v.share()
+	v.Set.Neutral(old)
 	return nil
 }
 
@@ -143,27 +151,36 @@ func jumps(ev []Event) bool {
 	return false
 }
 
+// The hitboxes of these are items, or are done elsewhere.
+var byOthers = regexp.MustCompile(`^(Swing|Item|Throw|LightThrow|HeavyThrow|SmashThrow|Special|Final)`)
+
 func (v *Moves) normals() {
-	done := map[string][]Event{}
+	done, loud := map[string][]Event{}, map[string][]Event{}
 	for s, name := range v.subs {
 		if name == "Attack100" || name == "Attack100Start" || name == "Attack100End" || name == "AttackEnd" {
 			v.rapid(s, name)
 			continue
 		}
+		old := v.Set.Script(brawl.Main, s)
 		names, ok := moves[name]
 		if !ok {
-			continue
+			if byOthers.MatchString(name) || !slices.ContainsFunc(old, func(e Event) bool { return brawl.IsHitbox(e.ID) }) {
+				continue
+			}
+			names = []string{strings.ToLower(name)}
 		}
-		old := v.Set.Script(brawl.Main, s)
 		if !hasHits(old) && !jumps(old) {
 			continue
 		}
 		w := v.script(names...)
 		if w == nil {
-			v.say("%s: Smash 4 has no hitboxes for it, the Brawl ones stay", name)
+			v.say("%s: Smash 4 has no hitboxes for it, so it doesn't hit", name)
+			v.Set.SetScript(brawl.Main, s, unhit(old))
+			v.Set.SetScript(brawl.Gfx, s, nil)
+			v.Set.SetScript(brawl.Sfx, s, nil)
 			continue
 		}
-		ev := done[name]
+		ev, noise := done[name], loud[name]
 		if ev == nil || !hasHits(ev) {
 			air, cut := strings.HasPrefix(name, "AttackAir"), 0
 			if m := smash.FindStringSubmatch(name); m != nil {
@@ -181,27 +198,32 @@ func (v *Moves) normals() {
 			}
 			rows = append(rows, kept(old, v.ratio(name), air, strings.HasPrefix(name, "Attack1"))...)
 			ev = script(rows)
-			done[name] = ev
+			noise = swings(rows)
+			done[name], loud[name] = ev, noise
 			if n == 0 {
 				v.say("%s: no hitboxes of its own; it hits with something the tool doesn't carry over", name)
 			}
 		}
 		v.Set.SetScript(brawl.Main, s, ev)
 		v.Set.SetScript(brawl.Gfx, s, nil)
+		v.Set.SetScript(brawl.Sfx, s, noise)
 	}
 }
 
 func (v *Moves) rapid(s int, name string) {
-	var ev []Event
+	var ev, noise []Event
 	switch name {
 	case "Attack100Start":
 		if w := v.script("attack100start"); w != nil {
 			rows, _ := v.translate(w, 0, false, false)
-			ev = script(rows)
+			ev, noise = script(rows), swings(rows)
 		}
 	case "Attack100":
 		w := v.script("attack100")
 		if w == nil {
+			for _, k := range []uint32{brawl.Main, brawl.Gfx, brawl.Sfx} {
+				v.Set.SetScript(k, s, unhit(v.Set.Script(k, s)))
+			}
 			return
 		}
 		rows, n := v.translate(w, 0, false, false)
@@ -216,6 +238,8 @@ func (v *Moves) rapid(s int, name string) {
 			}
 		}
 		ev = append([]Event{brawl.E(0x00040100, brawl.I(-1))}, script(rows)...)
+		noise = append([]Event{brawl.E(0x00040100, brawl.I(-1))}, swings(rows)...)
+		noise = append(noise, brawl.E(0x01000000), brawl.E(0x00030000), brawl.E(0x00050000))
 		ev = append(ev, brawl.E(0x120A0100, brawl.V(0x22000019)), brawl.E(0x01000000), brawl.E(0x00030000), brawl.E(0x00050000))
 	default:
 		w := v.script("attack100end", "attackend")
@@ -228,6 +252,7 @@ func (v *Moves) rapid(s int, name string) {
 	if ev != nil {
 		v.Set.SetScript(brawl.Main, s, ev)
 		v.Set.SetScript(brawl.Gfx, s, nil)
+		v.Set.SetScript(brawl.Sfx, s, noise)
 	}
 }
 
@@ -337,8 +362,8 @@ func (v *Moves) translate(w []uint32, cut int, air, smash bool) (out []timed, hi
 	if open >= 0 {
 		out = append(out, timed{open + 2, brawl.E(0x06040000)})
 	}
-	for i := range out {
-		out[i].frame = max(0, out[i].frame-cut)
+	for i := range out { // Smash 4 counts frames from 1
+		out[i].frame = max(0, out[i].frame-cut-1)
 	}
 	return
 }
@@ -389,8 +414,6 @@ func script(rows []timed) (out []Event) {
 	return
 }
 
-func isHitbox(id uint32) bool { return id == 0x06000D00 || id == 0x06150F00 || id == 0x061B0500 }
-
 func (v *Moves) throws() {
 	for s, name := range v.subs {
 		if !strings.HasPrefix(name, "Throw") {
@@ -404,7 +427,7 @@ func (v *Moves) throws() {
 		var ev []Event
 		i := 0
 		for _, e := range old {
-			if isHitbox(e.ID) {
+			if brawl.IsHitbox(e.ID) {
 				continue
 			}
 			if e.ID == 0x060E1100 {
@@ -485,7 +508,10 @@ func (v *Moves) share() {
 	}
 }
 
-const ownSubactions = 0x1BB
+const (
+	ownSubactions = 0x1BB
+	firstOwn      = 0x112 // the first status of a fighter's own
+)
 
 // action ids and requirements
 const (
@@ -507,14 +533,14 @@ func (v *Moves) specials() {
 		}
 		ground, air := -1, -1
 		for s := ownSubactions; s < len(v.subs); s++ {
-			n := v.subs[s]
-			if strings.Contains(n, "Zitabata") {
+			kind, up := specialOf(v.subs[s])
+			if kind != k.kind {
 				continue
 			}
-			if ground < 0 && strings.HasPrefix(n, "Special"+k.kind) {
+			if ground < 0 && !up {
 				ground = s
 			}
-			if air < 0 && strings.HasPrefix(n, "SpecialAir"+k.kind) {
+			if air < 0 && up {
 				air = s
 			}
 		}
@@ -547,16 +573,16 @@ func (v *Moves) specials() {
 				lift, rises = v.recovery(q.Pieces)
 				rows = append(rows, lift...)
 			}
-			v.Set.SetScript(brawl.Main, s, script(rows))
-			for _, o := range []uint32{brawl.Gfx, brawl.Sfx, brawl.Other} {
-				v.Set.SetScript(o, s, nil)
-			}
+			v.fill(s, rows)
 		}
+		ev := plainSpecial(ground, air)
 		if k.kind == "Hi" {
-			v.Set.SetAction(k.status, recovery(ground, air, rises), nil)
-		} else {
-			v.Set.SetAction(k.status, plainSpecial(ground, air), nil)
+			ev = recovery(ground, air, rises)
 		}
+		for _, status := range v.stages(k.kind) {
+			v.Set.SetAction(status, ev, nil)
+		}
+		v.Set.SetAction(k.status, ev, nil)
 		if shot != nil {
 			v.say("Special%s: sends out its projectile (%s). The path is an estimate, and it disappears when the move ends", k.kind, shot.Weapon)
 		} else if hits == 0 {
@@ -565,6 +591,24 @@ func (v *Moves) specials() {
 			v.say("Special%s: %d hitboxes", k.kind, hits)
 		}
 	}
+}
+
+// stages finds the original's later parts of a special. The game goes straight to one
+// of those for some characters.
+func (v *Moves) stages(kind string) (out []int) {
+	for status := finalSmash + 1; status < firstOwn+v.Set.Actions(); status++ {
+		entry, _ := v.Set.Action(status)
+		for _, e := range entry {
+			if e.ID>>16 != 0x0400 || len(e.Args) == 0 || e.Args[0].Type != brawl.Int || int(e.Args[0].Value) >= len(v.subs) {
+				continue
+			}
+			if k, _ := specialOf(v.subs[e.Args[0].Value]); k == kind {
+				out = append(out, status)
+				break
+			}
+		}
+	}
+	return
 }
 
 func (v *Moves) pieces(list []Piece) (out []timed, hits int) {

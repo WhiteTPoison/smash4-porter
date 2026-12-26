@@ -8,11 +8,75 @@ import (
 	"smash4-porter/internal/sm4"
 )
 
-const shadowTris = 500
+const (
+	shadowTris  = 500
+	shadowBones = 30
+)
 
-// Shadow builds FitXxxShd. Its bones are flat under TopN, the game copies each
-// matrix from the fighter bone with the same name.
-func (m *Model) Shadow(name string) ([]byte, error) {
+// ShadowBones are the bones that the shadow of this costume uses. The moveset lists
+// them, so all costumes have to share one list.
+func (m *Model) ShadowBones() []int {
+	uses := map[int]int{}
+	for _, v := range m.silhouette().Verts {
+		uses[v.Weights[0].Bone]++
+	}
+	var list []int
+	for b := range uses {
+		if b != 0 {
+			list = append(list, b)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if uses[list[i]] != uses[list[j]] {
+			return uses[list[i]] > uses[list[j]]
+		}
+		return list[i] < list[j]
+	})
+	list = append([]int{0}, list[:min(len(list), shadowBones)]...)
+	rest := list[1:]
+	sort.Slice(rest, func(i, j int) bool { return m.Bones[rest[i]].Name < m.Bones[rest[j]].Name })
+	return list
+}
+
+// Shadow builds FitXxxShd. Its bones are flat under TopN, and the game moves each
+// one with the fighter's bone at the same place of the list.
+func (m *Model) Shadow(name string, list []int) ([]byte, error) {
+	o := m.silhouette()
+	if len(o.Tris) == 0 {
+		return nil, nil
+	}
+	to := map[int]int{}
+	var bones []sm4.Bone
+	for _, b := range list {
+		to[b] = len(bones)
+		q := m.Bones[b]
+		q.Parent = -1
+		if b != 0 {
+			q.Parent = 0
+			q.T, q.R, q.S = sm4.Split(q.World)
+		}
+		bones = append(bones, q)
+	}
+	sm4.Pose(bones)
+	for i := range o.Verts {
+		w := &o.Verts[i].Weights[0]
+		b := w.Bone
+		for b > 0 {
+			if _, ok := to[b]; ok {
+				break
+			}
+			b = m.Bones[b].Parent
+		}
+		w.Bone = to[max(b, 0)]
+	}
+	r, err := brawl.Model(name, bones, []brawl.Object{o}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return brawl.WriteRes([]*brawl.Res{r}), nil
+}
+
+func (m *Model) silhouette() (o brawl.Object) {
 	low, high := [3]float64{1e9, 1e9, 1e9}, [3]float64{-1e9, -1e9, -1e9}
 	var body []*Mesh
 	for i := range m.Meshes {
@@ -28,45 +92,13 @@ func (m *Model) Shadow(name string) ([]byte, error) {
 		}
 	}
 	size := max(high[0]-low[0], high[1]-low[1], high[2]-low[2])
-	var o brawl.Object
-	for cells := 40.0; ; cells *= 0.85 {
+	for cells := 40.0; len(body) > 0; cells *= 0.85 {
 		o = decimate(body, low, size/cells)
 		if len(o.Tris) <= shadowTris || cells < 4 {
 			break
 		}
 	}
-	if len(o.Tris) == 0 {
-		return nil, nil
-	}
-	used := map[int]bool{}
-	for _, v := range o.Verts {
-		used[v.Weights[0].Bone] = true
-	}
-	var list []int
-	for b := range used {
-		if b != 0 {
-			list = append(list, b)
-		}
-	}
-	sort.Slice(list, func(i, j int) bool { return m.Bones[list[i]].Name < m.Bones[list[j]].Name })
-	bones, to := []sm4.Bone{m.Bones[0]}, map[int]int{0: 0}
-	for _, b := range list {
-		to[b] = len(bones)
-		q := m.Bones[b]
-		q.Parent = 0
-		q.T, q.R, q.S = sm4.Split(q.World)
-		bones = append(bones, q)
-	}
-	sm4.Pose(bones)
-	for i := range o.Verts {
-		w := &o.Verts[i].Weights[0]
-		w.Bone = to[w.Bone]
-	}
-	r, err := brawl.Model(name, bones, []brawl.Object{o}, nil)
-	if err != nil {
-		return nil, err
-	}
-	return brawl.WriteRes([]*brawl.Res{r}), nil
+	return
 }
 
 func decimate(body []*Mesh, low [3]float64, cell float64) brawl.Object {

@@ -35,6 +35,8 @@ type Fighter struct {
 	Lights   *sm4.Lights
 	Shots    []*Shot
 	Stats    []float64
+	Hurt     [][]float64
+	Ledge    [][]float64
 	Notes    []string
 
 	skins  map[int][]sm4.Bone
@@ -70,6 +72,7 @@ func Load(g *game.Game, name string, costume int) (*Fighter, error) {
 	}
 	f.findShots(g)
 	f.Stats = stats(g, name)
+	f.Hurt, f.Ledge = body(g, name)
 	f.Lights = lights(g)
 	f.readMotion(g)
 	script := func(n string) sm4.Scripts {

@@ -2,11 +2,13 @@
 
 # Smash 4 Porter
 
-Converts a Smash 4 (Wii U) character onto a Brawl character: model, textures, costumes, animations, hitboxes, throws, stats, and basic projectiles. Runs on Windows, Mac, and Linux.
+Converts a Smash 4 (Wii U) character onto a Brawl character: model, textures, costumes, animations, hitboxes, hurtboxes, throws, stats, and basic projectiles. Each costume is also saved as a .blend file. Runs on Windows, Mac, and Linux.
 
 ![Robin replacing Marth in Project+](docs/robin.gif)
 
 There is nothing to install. Unpack the download and run it. Settings are kept in a `data` folder next to the program, so the whole folder can be moved or deleted.
+
+The amd64 downloads are for Intel and AMD processors, and arm64 is for ARM ones. On a Mac, take arm64 if it has an M1 or newer and amd64 if it has an Intel processor. Most Linux PCs need amd64.
 
 You need your own dumps of both games. No game files are included here.
 
@@ -36,7 +38,27 @@ On a Mac the executable isn't signed by a registered developer, so the first tim
 
 On Linux it needs the X11 libraries most desktops already have. On Debian and Ubuntu: `sudo apt install libx11-6 libxft2 libxss1 libfontconfig1`.
 
+## Blender files
+
+The `blender` folder has one .blend for each costume, with the converted model, its bones, weights and textures. Bone, mesh and material names are the same as in the converted files, so the model can be edited and exported to use in BrawlCrate. They open in Blender 2.93 and newer.
+
+- Y is up, like in Brawl, so the character lies on its back in Blender. Leave it that way when you export.
+- Switch the viewport to Material Preview to see the textures.
+- Faces and props that start out invisible are hidden. Their `visibility_bone` property names the bone that shows them in the game.
+- Animations aren't in there, they are in the motion file.
+
+## What is left of the original
+
+The original character's model, textures, animations, props, effects, voice and moves are all replaced or emptied. This is what you will still see of it in BrawlCrate:
+
+- The file names, and a few names in the moveset file that the game looks up, such as `paramMarthSpecialN`.
+- Physics settings, the numbers the computer player goes by, and the hitboxes of item swings.
+
+The fighter's code is a separate file that isn't touched, and neither are the portraits, the name and the announcer. Kirby's copy of the original isn't changed either.
+
 ## What only converts partly
+
+Not every character has been tested, on either side. The conversion works the same way for all of them, but expect some to need fixing up afterwards.
 
 - Projectiles fly with the right model and hitbox, but the path is an estimate because Smash 4 keeps it in code. They also disappear when the move ends, and don't stop at walls. Projectiles that are only an effect in Smash 4 become a plain ball.
 - The up special gets a generic rise if Smash 4 moves the character in code instead of in the animation.
@@ -45,8 +67,9 @@ On Linux it needs the X11 libraries most desktops already have. On Debian and Ub
 ## What doesn't convert
 
 - Specials that need their own code, like counters, reflectors, traps, and command grabs. The animation plays and any hitboxes work.
-- Final Smash.
-- Sounds and menu art are saved as .wav and .png. They still have to go into the sound bank and menu files.
+- Final Smash. It plays the start of the Smash 4 one, with the hitboxes that part has.
+- Sounds. The moves use hit and swing sounds that all of Brawl's characters share, and the voice is silent.
+- The Smash 4 sounds and menu art are saved as .wav and .png. They still have to go into the sound bank and menu files.
 
 `notes.txt` in the output folder lists what was left out for that character.
 
@@ -72,6 +95,7 @@ Code this borrows from:
 References for the formats and for how the games draw things. None of their code is used here:
 
 - [BrawlCrate](https://github.com/soopercool101/BrawlCrate) by soopercool101 and contributors, and BrawlBox by Kryal and BlackJax96 before them, for the model, texture, animation, archive, and attribute layouts.
+- [Blender](https://www.blender.org), for the .blend format.
 - [PSA2](https://github.com/a-r-t/psa2) by a-r-t, and Project Smash Attacks by Phantom Wings, for the moveset file and event ids.
 - The OpenSA wiki by Dantarion, for the moveset layout.
 - KingJigglypuff, for the fighter parameter labels in Smash Forge.

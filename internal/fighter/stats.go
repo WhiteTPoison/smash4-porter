@@ -34,3 +34,16 @@ func stats(g *game.Game, name string) []float64 {
 	}
 	return nil
 }
+
+// body is where the fighter can be hit and how far it reaches for a ledge.
+func body(g *game.Game, name string) (hurt, ledge [][]float64) {
+	d, err := g.Read("param/fighter/fighter_param_vl_" + name + ".bin")
+	if err != nil {
+		return nil, nil
+	}
+	groups, err := sm4.Params(d)
+	if err != nil || len(groups) < 7 || len(groups[4]) == 0 || len(groups[4][0]) != 12 {
+		return nil, nil
+	}
+	return groups[4], groups[6]
+}

@@ -34,6 +34,20 @@ var renamed = map[string]string{
 var smash = regexp.MustCompile(`^Attack(S4|Hi4|Lw4)(Start|Hold|S|Hi|Lw|)$`)
 var special = regexp.MustCompile(`^Special(Air)?(N|S|Hi|Lw)`)
 
+// Wario's side special has a name of its own.
+const shoulder = "ShoulderCharge"
+
+// specialOf says which special an animation is from, such as N or Hi.
+func specialOf(name string) (kind string, air bool) {
+	if strings.HasPrefix(name, shoulder) {
+		return "S", strings.Contains(name, "Air")
+	}
+	if m := special.FindStringSubmatch(name); m != nil && !borrowed.MatchString(name) {
+		return m[2], m[1] != ""
+	}
+	return "", false
+}
+
 var borrowed = regexp.MustCompile(`(Bitten|Capture|Egg|Zitabata|SpecialSZ)`)
 
 func charge(w []uint32) int {
@@ -137,6 +151,9 @@ func Plan(f *fighter.Fighter, slots []Slot) []Slot {
 	for i := range out {
 		s := &out[i]
 		s.Pieces = pieces(f, s.Name)
+		if once(s.Name) {
+			s.Loop = false
+		}
 		if len(s.Pieces) == 0 {
 			s.Guess = true
 			n := "Wait1"
@@ -156,6 +173,12 @@ func Plan(f *fighter.Fighter, slots []Slot) []Slot {
 		}
 	}
 	return out
+}
+
+// The specials wait for their animation to end.
+func once(name string) bool {
+	kind, _ := specialOf(name)
+	return kind != "" || strings.HasPrefix(name, "Final")
 }
 
 func pieces(f *fighter.Fighter, name string) []Piece {
@@ -178,8 +201,8 @@ func pieces(f *fighter.Fighter, name string) []Piece {
 		}
 		return []Piece{{Anim: main, From: c}}
 	}
-	if m := special.FindStringSubmatch(name); m != nil && !f.Has(name) && !borrowed.MatchString(name) || m != nil && !borrowed.MatchString(name) {
-		return Special(f, m[2], m[1] != "")
+	if kind, air := specialOf(name); kind != "" {
+		return Special(f, kind, air)
 	}
 	if n := renamed[name]; !f.Has(name) && f.Has(n) {
 		return []Piece{{Anim: n}}

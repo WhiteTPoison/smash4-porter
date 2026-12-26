@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"smash4-porter/internal/blend"
 	"smash4-porter/internal/brawl"
 	"smash4-porter/internal/fighter"
 	"smash4-porter/internal/sm4"
@@ -419,6 +420,23 @@ func shrink(im *image.NRGBA, limit int) *image.NRGBA {
 }
 
 func (m *Model) Files(name string) (model, textures []byte, err error) {
+	r, err := m.resource(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	return brawl.WriteRes([]*brawl.Res{r}), brawl.WriteRes(m.Textures), nil
+}
+
+// File is the model with its textures inside.
+func (m *Model) File(name string) ([]byte, error) {
+	r, err := m.resource(name)
+	if err != nil {
+		return nil, err
+	}
+	return brawl.WriteRes(append([]*brawl.Res{r}, m.Textures...)), nil
+}
+
+func (m *Model) resource(name string) (*brawl.Res, error) {
 	var list []brawl.Object
 	for _, q := range m.Meshes {
 		list = append(list, brawl.Object{Name: q.Name, Bone: q.Vis, Verts: q.Verts, Tris: q.Tris, Texture: q.Texture,
@@ -428,11 +446,7 @@ func (m *Model) Files(name string) (model, textures []byte, err error) {
 	for b, on := range m.Shown {
 		hidden[b] = !on
 	}
-	r, err := brawl.Model(name, m.Bones, list, hidden)
-	if err != nil {
-		return nil, nil, err
-	}
-	return brawl.WriteRes([]*brawl.Res{r}), brawl.WriteRes(m.Textures), nil
+	return brawl.Model(name, m.Bones, list, hidden)
 }
 
 // WithCostume is the same model made from another costume of the fighter.
@@ -451,4 +465,36 @@ func (m *Model) WithOptions(opt Options) *Model {
 	q.Meshes, q.Textures = nil, nil
 	q.meshes()
 	return &q
+}
+
+func (q *Mesh) look() string { return fmt.Sprint(q.Texture, q.Wrap, q.Blend, q.Cutout, q.TwoSided) }
+
+// materials has the names of the materials in the model file.
+func (m *Model) materials() (names []string) {
+	seen := map[string]bool{}
+	for _, q := range m.Meshes {
+		if k := q.look(); !seen[k] {
+			seen[k] = true
+			names = append(names, q.Name)
+		}
+	}
+	return
+}
+
+// Blend is the converted model as a .blend, with the names it has in the game's files.
+func (m *Model) Blend(name string) ([]byte, error) {
+	var list []blend.Mesh
+	textures := map[string]*image.NRGBA{}
+	material := map[string]string{}
+	for _, q := range m.Meshes {
+		k := q.look()
+		if material[k] == "" {
+			material[k] = q.Name
+		}
+		textures[q.Texture] = q.Tex
+		on, some := m.Shown[q.Vis]
+		list = append(list, blend.Mesh{Name: q.Name, Material: material[k], Texture: q.Texture, Shown: on || !some, Bone: q.Vis,
+			Verts: q.Verts, Tris: q.Tris, Wrap: q.Wrap, Blend: q.Blend, Cutout: q.Cutout, TwoSided: q.TwoSided})
+	}
+	return blend.Model(name, m.Bones, list, textures)
 }

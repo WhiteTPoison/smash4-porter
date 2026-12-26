@@ -26,8 +26,8 @@ type influence struct {
 }
 
 // Every bone and every mix of bones takes a matrix, and the game has little memory
-// for them. Dedede has the most of the original characters, 511.
-const mostMatrices = 500
+// for them. The original characters go up to 511, but with smaller models.
+const mostMatrices = 480
 
 const weightSteps = 32
 
@@ -355,6 +355,9 @@ func Model(name string, bones []sm4.Bone, objects []Object, hidden map[string]bo
 		faces += r.faces
 	}
 
+	if len(objects) == 0 {
+		low, high = [3]float64{}, [3]float64{}
+	}
 	x := &buffer{}
 	x.b = append(x.b, "MDL0"...)
 	x.u32(0, 9, 0)
@@ -403,15 +406,21 @@ func Model(name string, bones []sm4.Bone, objects []Object, hidden map[string]bo
 	}
 	defStart, defSlot := section(0, lists)
 	boneStart, boneSlot := section(1, boneNames)
-	posStart, posSlot := section(2, objNames)
-	nrmStart, nrmSlot := section(3, objNames)
+	posStart, nrmStart, matStart, shStart, objStart := 0, 0, 0, 0, 0
+	var posSlot, nrmSlot, matSlot, shSlot, objSlot []int
+	if len(objects) > 0 {
+		posStart, posSlot = section(2, objNames)
+		nrmStart, nrmSlot = section(3, objNames)
+	}
 	uvStart, uvSlot := 0, []int(nil)
 	if len(texNames) > 0 {
 		uvStart, uvSlot = section(5, objNames)
 	}
-	matStart, matSlot := section(6, matNames)
-	shStart, shSlot := section(7, matNames)
-	objStart, objSlot := section(8, objNames)
+	if len(objects) > 0 {
+		matStart, matSlot = section(6, matNames)
+		shStart, shSlot = section(7, matNames)
+		objStart, objSlot = section(8, objNames)
+	}
 	link := make([][2]int, len(mats))
 	if len(texNames) > 0 {
 		start, slots := section(9, texNames)
@@ -877,12 +886,8 @@ type Bone struct {
 	Parent int
 }
 
+// ReadModel gives the name and bones of the first model in a resource file.
 func ReadModel(b []byte) (name string, bones []Bone, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("model doesn't add up: %v", r)
-		}
-	}()
 	list, err := ReadRes(b)
 	if err != nil {
 		return "", nil, err
@@ -890,19 +895,39 @@ func ReadModel(b []byte) (name string, bones []Bone, err error) {
 	if len(list) == 0 || list[0].Folder != Models {
 		return "", nil, fmt.Errorf("no model in this file")
 	}
-	m := readIndex(b, readIndex(b, int(be.Uint16(b[12:]))+8)[0].at)[0]
-	l := readIndex(b, m.at+int(be.Uint32(b[m.at+0x14:])))
-	at := map[int]int{}
-	for i, q := range l {
-		at[q.at] = i
+	all, err := readModels(b)
+	if err != nil {
+		return "", nil, err
 	}
-	for _, q := range l {
-		p := int(int32(be.Uint32(b[q.at+0x5C:])))
-		parent := -1
-		if p != 0 {
-			parent = at[q.at+p]
+	return list[0].Name, all[0], nil
+}
+
+func readModels(b []byte) (out [][]Bone, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("model doesn't add up: %v", r)
 		}
-		bones = append(bones, Bone{q.name, parent})
+	}()
+	for _, f := range readIndex(b, int(be.Uint16(b[12:]))+8) {
+		if f.name != Models {
+			continue
+		}
+		for _, m := range readIndex(b, f.at) {
+			list := readIndex(b, m.at+int(be.Uint32(b[m.at+0x14:])))
+			at := map[int]int{}
+			for i, q := range list {
+				at[q.at] = i
+			}
+			var bones []Bone
+			for _, q := range list {
+				parent := -1
+				if p := int(int32(be.Uint32(b[q.at+0x5C:]))); p != 0 {
+					parent = at[q.at+p]
+				}
+				bones = append(bones, Bone{q.name, parent})
+			}
+			out = append(out, bones)
+		}
 	}
-	return m.name, bones, nil
+	return
 }

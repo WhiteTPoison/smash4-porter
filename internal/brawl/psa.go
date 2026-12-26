@@ -40,6 +40,7 @@ const (
 	fNames, fVisible, fMisc   = 0x00, 0x04, 0x10
 	fEntry, fExit             = 0x24, 0x28
 	fMain, fGfx, fSfx, fOther = 0x30, 0x34, 0x38, 0x3C
+	fSpots, fShadow, fHands   = 0x40, 0x48, 0x4C
 )
 
 // Moveset is append only. New events go at the end and pointers are moved to them,
@@ -239,31 +240,82 @@ func (m *Moveset) SetAnimation(sub int, name string) {
 	m.Point(m.field(fNames)+8*uint32(sub)+4, at)
 }
 
+// PlayOnce takes away the flag that repeats a subaction's animation.
+func (m *Moveset) PlayOnce(sub int) {
+	o := m.field(fNames) + 8*uint32(sub)
+	m.SetWord(o, m.Word(o)&^(2<<16))
+}
+
 func (m *Moveset) ShareAnimation(sub, from int) {
 	n := m.field(fNames)
 	m.Point(n+8*uint32(sub)+4, m.Word(n+8*uint32(from)+4))
 }
 
-// bones[old] = new
-func (m *Moveset) Renumber(bones []int) (done int) {
-	put := func(o, v uint32) { m.SetWord(o, v); done++ }
-	in := func(v uint32) bool { return int(v) < len(bones) }
-	misc := m.field(fMisc)
-	for i := uint32(0); i < m.Word(misc+0x10); i++ {
-		o := m.Word(misc+0x0C) + 0x20*i + 28
-		if w := m.Word(o); in(w >> 23) {
-			put(o, uint32(bones[w>>23])<<23|w&0x7FFFFF)
+// Kirby and Wario change models, and their bone numbers start here.
+const convertedBones = 400
+
+// Renumber points the moveset at the bones of another skeleton: bones[old] = new.
+func (m *Moveset) Renumber(bones []int) {
+	to := func(v uint32) (uint32, bool) {
+		if v >= convertedBones && int(v-convertedBones) < len(bones) {
+			return uint32(bones[v-convertedBones]) + convertedBones, true
+		}
+		if int(v) < len(bones) {
+			return uint32(bones[v]), true
+		}
+		return v, false
+	}
+	seen := map[uint32]bool{} // some lists overlap
+	put := func(o, shift uint32) {
+		if int(o)+4 > len(m.Data) || seen[o] || m.IsPointer(o) {
+			return
+		}
+		w := m.Word(o)
+		if n, ok := to(w >> shift); ok {
+			seen[o] = true
+			m.SetWord(o, n<<shift|w&(1<<shift-1))
 		}
 	}
-	for _, l := range [][2]uint32{{0x24, 10}, {0x28, 2}, {0x30, 1}} {
-		if !m.IsPointer(misc + l[0]) {
-			continue
+	list := func(o, step, n uint32) {
+		for i := uint32(0); i < n && i < 256; i++ {
+			put(o+step*i, 0)
 		}
-		for k := uint32(0); k < l[1]; k++ {
-			o := m.Word(misc+l[0]) + 4*k
-			if w := m.Word(o); in(w) {
-				put(o, uint32(bones[w]))
+	}
+	misc := m.field(fMisc)
+	for i := uint32(0); i < m.Word(misc+0x10); i++ {
+		put(m.Word(misc+0x0C)+0x20*i+28, 23)
+	}
+	if m.IsPointer(misc + 0x04) { // glow of the Final Smash
+		list(m.Word(misc+0x04), 0x14, m.Word(misc+0x08))
+	}
+	if m.IsPointer(misc + 0x24) {
+		list(m.Word(misc+0x24), 4, 10)
+	}
+	hands := m.field(fHands)
+	if m.IsPointer(misc + 0x28) {
+		p := m.Word(misc + 0x28)
+		list(p, 4, 3)
+		if hands > p+0x18 && hands < p+0x40 {
+			list(p+0x18, 4, (hands-p-0x18)/4)
+		}
+	}
+	if m.IsPointer(m.table + fHands) {
+		list(hands, 4, 4)
+		if m.IsPointer(hands + 0x14) {
+			list(m.Word(hands+0x14), 4, m.Word(hands+0x10))
+		}
+	}
+	if m.IsPointer(misc + 0x40) { // what touches the ground
+		p := m.Word(misc + 0x40)
+		for i := uint32(0); m.IsPointer(p) && i < m.Word(p+4) && i < 16; i++ {
+			if e := m.Word(m.Word(p) + 4*i); m.Word(e) == 0 && m.IsPointer(e+4) {
+				list(m.Word(e+4), 4, m.Word(e+8))
 			}
+		}
+	}
+	for _, f := range []uint32{fSpots, fSpots + 4} { // bone, offset, rotation
+		if p := m.field(f); m.IsPointer(m.table + f) {
+			list(p, 0x1C, (m.next(p)-p)/0x1C)
 		}
 	}
 	m.clearSwitches()
@@ -278,27 +330,44 @@ func (m *Moveset) Renumber(bones []int) (done int) {
 		}
 		switch m.Word(o) {
 		case 0x06000D00, 0x06150F00:
-			if w := m.Word(a + 4); m.Word(a) == Int && in(w>>16) {
-				put(a+4, uint32(bones[w>>16])<<16|w&0xFFFF)
+			if m.Word(a) == Int {
+				put(a+4, 16)
 			}
 		case 0x06080200:
-			if w := m.Word(a + 4); m.Word(a) == Int && in(w) {
-				put(a+4, uint32(bones[w]))
-			}
-		case 0x060F0500:
-			if w := m.Word(a + 12); m.Word(a+8) == Int && in(w) {
-				put(a+12, uint32(bones[w]))
+			if m.Word(a) == Int {
+				put(a+4, 0)
 			}
 		case 0x0B000200, 0x0B010200:
 			m.SetWord(o, 0x00020000)
 			m.unpoint(o + 4)
-		case 0x060A0800, 0x11001000, 0x111A1000, 0x111B1000, 0x11010A00:
-			if w := m.Word(a + 12); m.Word(a+8) == Int && in(w) {
-				put(a+12, uint32(bones[w]))
+		case 0x060F0500, 0x060A0800, 0x11001000, 0x111A1000, 0x111B1000, 0x11010A00:
+			if m.Word(a+8) == Int {
+				put(a+12, 0)
 			}
 		}
 	}
-	return
+}
+
+// next is where the data after o starts.
+func (m *Moveset) next(o uint32) uint32 {
+	end := uint32(len(m.Data))
+	for p := range m.lookup {
+		if int(p)+4 <= len(m.Data) {
+			if v := m.Word(p); v > o && v < end {
+				end = v
+			}
+		}
+	}
+	return end
+}
+
+// SetShadowBones says which bone moves each bone of the shadow model.
+func (m *Moveset) SetShadowBones(bones []int) {
+	at := uint32(len(m.Data))
+	for _, b := range bones {
+		m.Data = be.AppendUint32(m.Data, uint32(b))
+	}
+	m.Point(m.table+fShadow, at)
 }
 
 // The game sets these mesh switches when the fighter appears, so they have to
@@ -338,4 +407,148 @@ func (m *Moveset) Action(status int) (entry, exit []Event) {
 		exit = m.Events(m.Word(o))
 	}
 	return
+}
+
+// Common reports whether every character may use a sound.
+func Common(sound uint32) bool { return sound < 0x10A || sound == NoSound }
+
+const NoSound = 0xFFFFFFFF
+
+func soundEvent(id uint32) bool { return id>>24 == 0x0A && id>>8&0xFF > 0 }
+
+// ownEffect: the high half of an effect's id is the file it comes from.
+func ownEffect(id, first uint32) bool {
+	return id>>24 == 0x11 && (first>>16 != 0 || id == 0x11031400 || id == 0x11050100)
+}
+
+func IsSound(e Event) bool { return soundEvent(e.ID) }
+
+func IsHitbox(id uint32) bool { return id == 0x06000D00 || id == 0x06150F00 || id == 0x061B0500 }
+
+// Neutral takes out the events that show, play or hit with something only the
+// original character has.
+func (m *Moveset) Neutral(old int) {
+	live := m.live()
+	end := uint32(len(m.Data))
+	for o := uint32(0); o+8 <= end; o += 4 {
+		id := m.Word(o)
+		if id>>8&0xFF == 0 || !m.IsPointer(o+4) {
+			continue
+		}
+		a := m.Word(o + 4)
+		if a+8*(id>>8&0xFF) > end || m.Word(a) > Req {
+			continue
+		}
+		first := m.Word(a + 4)
+		gone := false
+		switch id >> 24 {
+		case 0x0A:
+			gone = m.Word(a) == Int && !Common(first)
+		case 0x10: // articles
+			gone = true
+		case 0x11:
+			gone = m.Word(a) == Int && ownEffect(id, first)
+		case 0x06:
+			gone = IsHitbox(id) && int(o) < old && !live[o]
+		}
+		if gone {
+			m.SetWord(o, 0x00020000)
+			m.unpoint(o + 4)
+		}
+	}
+	m.quiet()
+}
+
+// live has the place of every event that a subaction or action gets to.
+func (m *Moveset) live() map[uint32]bool {
+	seen := map[uint32]bool{}
+	var walk func(o uint32)
+	walk = func(o uint32) {
+		for ; int(o)+8 <= len(m.Data) && m.Word(o) != 0 && !seen[o]; o += 8 {
+			seen[o] = true
+			if !m.IsPointer(o + 4) {
+				continue
+			}
+			a := m.Word(o + 4)
+			for i := uint32(0); i < m.Word(o)>>8&0xFF; i++ {
+				if q := a + 8*i; int(q)+8 <= len(m.Data) && m.Word(q) == Pointer && m.IsPointer(q+4) {
+					walk(m.Word(q + 4))
+				}
+			}
+		}
+	}
+	lists := [][2]uint32{{fEntry, uint32(m.Actions())}, {fExit, uint32(m.Actions())}}
+	for _, k := range []uint32{fMain, fGfx, fSfx, fOther} {
+		lists = append(lists, [2]uint32{k, (m.field(fGfx) - m.field(fMain)) / 4})
+	}
+	for _, l := range lists {
+		for i := uint32(0); i < l[1]; i++ {
+			if o := m.field(l[0]) + 4*i; m.IsPointer(o) {
+				walk(m.Word(o))
+			}
+		}
+	}
+	return seen
+}
+
+// quiet empties the lists of voices for getting hurt, attacking and so on.
+func (m *Moveset) quiet() {
+	at := m.field(fMisc) + 0x2C
+	if !m.IsPointer(at) {
+		return
+	}
+	p := m.Word(at)
+	n := m.Word(p + 4)
+	if !m.IsPointer(p) || n > 64 {
+		return
+	}
+	for i := uint32(0); i < n; i++ {
+		o := m.Word(p) + 8*i
+		if !m.IsPointer(o) || m.Word(o+4) > 64 {
+			continue
+		}
+		for k := uint32(0); k < m.Word(o+4); k++ {
+			if s := m.Word(o) + 4*k; !Common(m.Word(s)) {
+				m.SetWord(s, NoSound)
+			}
+		}
+	}
+}
+
+// Capsule is a part of the body that can be hit.
+type Capsule struct {
+	From, To   [3]float64
+	Size       float64
+	Bone       int
+	Zone, Part int // zone: 0 body, 1 hands, 3 legs; part: 1 body and arms, 2 head
+}
+
+func (m *Moveset) SetHurtboxes(list []Capsule) {
+	at := uint32(len(m.Data))
+	f := func(v float64) { m.Data = be.AppendUint32(m.Data, floatBits(v)) }
+	for _, c := range list {
+		for _, v := range [][3]float64{c.From, c.To} {
+			f(v[0])
+			f(v[1])
+			f(v[2])
+		}
+		f(c.Size)
+		m.Data = be.AppendUint32(m.Data, uint32(c.Bone)<<23|uint32(c.Zone)<<21|uint32(c.Part)<<19|1<<16)
+	}
+	misc := m.field(fMisc)
+	m.Point(misc+0x0C, at)
+	m.SetWord(misc+0x10, uint32(len(list)))
+}
+
+// SetLedgeReach takes boxes of x, y, width and height.
+func (m *Moveset) SetLedgeReach(list [][4]float64) {
+	misc := m.field(fMisc)
+	if !m.IsPointer(misc + 0x14) {
+		return
+	}
+	for i := 0; i < min(len(list), int(m.Word(misc+0x18))); i++ {
+		for k, v := range list[i] {
+			m.SetWord(m.Word(misc+0x14)+uint32(16*i+4*k), floatBits(v))
+		}
+	}
 }
