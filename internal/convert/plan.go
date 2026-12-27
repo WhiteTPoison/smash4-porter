@@ -2,6 +2,7 @@ package convert
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,6 +17,7 @@ type Slot struct {
 	Pieces []Piece
 	Same   string
 	Guess  bool
+	Swap   *Swap // comes from a Brawl character instead
 }
 
 var renamed = map[string]string{
@@ -78,7 +80,59 @@ func first(f *fighter.Fighter, names ...string) string {
 	return ""
 }
 
+// Special lists the animations of a special, in the order they play.
 func Special(f *fighter.Fighter, kind string, air bool) []Piece {
+	list := opening(f, kind, air)
+	for _, p := range list {
+		if f.Strikes(p.Anim) || f.Shot(p.Anim) != nil {
+			return list
+		}
+	}
+	for _, s := range f.Shots {
+		if s.Kind == kind {
+			return list
+		}
+	}
+	if kind == "Lw" && counters[f.Name] {
+		return list
+	}
+	// The game changes to the part that hits on its own.
+	parts := []string{"Jump", "Spin", "Heading", "Dash", "Attack"}
+	if !pickOne(f) {
+		parts = append([]string{"2"}, parts...)
+	}
+	pre := []string{"Special" + kind, "SpecialAir" + kind}
+	if air {
+		pre[0], pre[1] = pre[1], pre[0]
+	}
+	for _, s := range parts {
+		for _, a := range pre {
+			if len(list) == 0 || !f.Has(a+s) || !f.Strikes(a+s) {
+				continue
+			}
+			p := Piece{Anim: a + s}
+			if an, err := f.Anim(p.Anim); err == nil && an.Frames > 90 {
+				p.To = 60
+			}
+			if n := len(list) - 1; n > 0 && strings.Contains(list[n].Anim, "End") {
+				return append(list[:n:n], p, list[n])
+			}
+			return append(list, p)
+		}
+	}
+	return list
+}
+
+// These only hit back when they are attacked.
+var counters = map[string]bool{"gekkouga": true, "shulk": true}
+
+// pickOne reports whether the numbers in the names stand for different specials to pick
+// from, as they do for Palutena and the Mii fighters.
+func pickOne(f *fighter.Fighter) bool {
+	return slices.ContainsFunc(f.Anims, func(a string) bool { return strings.HasPrefix(a, "SpecialN3") })
+}
+
+func opening(f *fighter.Fighter, kind string, air bool) []Piece {
 	try := func(pre string) (out []Piece) {
 		if start := first(f, pre+"Start", pre+"StartL", pre+"1Start", pre+"Ready"); start != "" {
 			out = append(out, Piece{Anim: start})

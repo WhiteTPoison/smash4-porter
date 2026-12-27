@@ -23,6 +23,9 @@ type Tol [3]float64
 
 var Fine = Tol{0.02, 1, 0.05}
 
+// a key on every frame of whatever moves
+var Every = Tol{}
+
 var loops = regexp.MustCompile(`^(Wait\d?|WaitItem|Walk(Slow|Middle|Fast)|Run|Fall\w*|DamageFall|SquatWait\w*|Guard|Attack100|` +
 	`CatchWait|Capture(Wait)\w*|Down(Wait)\w|FuraFura|FuraSleepLoop|CliffWait|OttottoWait|SlipWait|Swim|SwimF|SwimDrown|` +
 	`Win\dWait|Lose|ItemHammer\w+|ItemScrew\w*|Ladder(Wait|Up|Down)|GekikaraWait)$`)
@@ -69,7 +72,7 @@ func (m *Model) Clip(name string, pieces []Piece, tol Tol) (*Clip, error) {
 				for k := 0; k < 3; k++ {
 					ch := 3*g + k
 					for len(v[ch]) < c.Frames {
-						v[ch] = append(v[ch], m.rest(b, ch))
+						v[ch] = append(v[ch], channel(m.before[b], ch))
 					}
 					for f := from; f < to; f++ {
 						x := src[min(f, len(src)-1)][k] * unit
@@ -88,12 +91,12 @@ func (m *Model) Clip(name string, pieces []Piece, tol Tol) (*Clip, error) {
 		for b, v := range val {
 			for ch := range v {
 				for len(v[ch]) > 0 && len(v[ch]) < c.Frames {
-					v[ch] = append(v[ch], m.rest(b, ch))
+					v[ch] = append(v[ch], channel(m.before[b], ch))
 				}
 			}
 		}
 	}
-	for b, v := range val {
+	for b, v := range m.retarget(val, c.Frames) {
 		k := &[9][]Key{}
 		for ch := range v {
 			if len(v[ch]) > 0 {
@@ -105,8 +108,9 @@ func (m *Model) Clip(name string, pieces []Piece, tol Tol) (*Clip, error) {
 	return c, nil
 }
 
-func (m *Model) rest(b, ch int) float64 {
-	q := m.first[b]
+func (m *Model) rest(b, ch int) float64 { return channel(m.first[b], ch) }
+
+func channel(q sm4.Bone, ch int) float64 {
 	switch ch / 3 {
 	case 0:
 		return q.S[ch]
@@ -147,7 +151,7 @@ func thin(v []float64, tol float64) []Key {
 	for _, x := range v {
 		lo, hi, sum = min(lo, x), max(hi, x), sum+x
 	}
-	if hi-lo <= tol/2 {
+	if hi-lo <= max(tol/2, 1e-4) {
 		return []Key{{F: 0, V: sum / float64(n)}}
 	}
 	tan := func(i int) float64 {
@@ -155,6 +159,12 @@ func thin(v []float64, tol float64) []Key {
 		return (v[b] - v[a]) / float64(b-a)
 	}
 	ks := []int{0, n - 1}
+	if tol == 0 {
+		ks = ks[:0]
+		for i := range v {
+			ks = append(ks, i)
+		}
+	}
 	for j := 0; j+1 < len(ks); {
 		a, b := ks[j], ks[j+1]
 		worst, at := tol, -1

@@ -12,7 +12,7 @@ import (
 )
 
 const usage = `smash4porter <smash 4 dump> list
-smash4porter <smash 4 dump> convert <character> <brawl fighter folder> <output folder>`
+smash4porter <smash 4 dump> convert [-allkeys] <character> <brawl fighter folder> <output folder>`
 
 func command(args []string) int {
 	attachConsole()
@@ -29,6 +29,10 @@ func command(args []string) int {
 		return fail(err)
 	}
 	defer g.Close()
+	all := len(args) > 2 && args[2] == "-allkeys"
+	if all {
+		args = append(args[:2:2], args[3:]...)
+	}
 	switch {
 	case args[1] == "list":
 		var names []string
@@ -46,11 +50,12 @@ func command(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-		if p, ok := loadSettings().Parts[f.Name]; ok {
+		set := loadSettings()
+		if p, ok := set.Parts[f.Name]; ok {
 			f.Parts = p
 		}
 		last := ""
-		j := &convert.Job{Game: g, F: f, Base: b, Out: args[4], Progress: func(s string, _ float64) {
+		j := &convert.Job{Game: g, F: f, Base: b, Out: args[4], AllKeys: all, Edits: set.Moves[f.Name], Swaps: set.Swaps[f.Name], Progress: func(s string, _ float64) {
 			if s != last {
 				last = s
 				fmt.Println(s)

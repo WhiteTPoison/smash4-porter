@@ -171,6 +171,9 @@ func flying(all sm4.Scripts) []uint32 {
 	return best
 }
 
+// Strikes reports whether an animation has hitboxes.
+func (f *Fighter) Strikes(anim string) bool { return firstHit(f.Hits.Of(anim)) != nil }
+
 func firstHit(w []uint32) []uint32 {
 	for i := range w {
 		if n := sm4.Hitboxes[w[i]]; n > 0 && i+n < len(w) {

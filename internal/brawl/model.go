@@ -882,8 +882,9 @@ func (x *buffer) object(name string, index int, r *ready, textured bool) {
 }
 
 type Bone struct {
-	Name   string
-	Parent int
+	Name    string
+	Parent  int
+	S, R, T [3]float64 // the rest pose, in degrees
 }
 
 // ReadModel gives the name and bones of the first model in a resource file.
@@ -924,7 +925,11 @@ func readModels(b []byte) (out [][]Bone, err error) {
 				if p := int(int32(be.Uint32(b[q.at+0x5C:]))); p != 0 {
 					parent = at[q.at+p]
 				}
-				bones = append(bones, Bone{q.name, parent})
+				o := Bone{Name: q.name, Parent: parent}
+				for k := range 3 {
+					o.S[k], o.R[k], o.T[k] = float(b[q.at+0x20+4*k:]), float(b[q.at+0x2C+4*k:]), float(b[q.at+0x38+4*k:])
+				}
+				bones = append(bones, o)
 			}
 			out = append(out, bones)
 		}

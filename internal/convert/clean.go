@@ -122,8 +122,9 @@ func (v *Moves) hurtboxes() {
 		if len(r) < 11 {
 			continue
 		}
-		list = append(list, brawl.Capsule{From: [3]float64{r[0], r[1], r[2]}, To: [3]float64{r[3], r[4], r[5]}, Size: r[6],
-			Bone: v.bone(uint32(r[7])), Zone: int(r[8]) & 3, Part: int(r[9]) & 3})
+		b := v.bone(uint32(r[7]))
+		list = append(list, brawl.Capsule{From: v.M.spot(b, [3]float64{r[0], r[1], r[2]}), To: v.M.spot(b, [3]float64{r[3], r[4], r[5]}), Size: r[6],
+			Bone: b, Zone: int(r[8]) & 3, Part: int(r[9]) & 3})
 	}
 	if len(list) == 0 {
 		v.say("Smash 4's hurtboxes were not found, so the ones of the Brawl character stay")

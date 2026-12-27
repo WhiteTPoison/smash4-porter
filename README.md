@@ -38,6 +38,39 @@ On a Mac the executable isn't signed by a registered developer, so the first tim
 
 On Linux it needs the X11 libraries most desktops already have. On Debian and Ubuntu: `sudo apt install libx11-6 libxft2 libxss1 libfontconfig1`.
 
+## Changing moves
+
+![The Moves window](docs/moves.png)
+
+Moves lists every attack, throw and special that hits, with the numbers it will have in Brawl. Pick a hitbox and type new ones below. To change several at once, select them with Ctrl or Shift. A star marks the moves you changed. The changes are remembered for that character and go in when you convert.
+
+- An angle of 361 is the Sakurai angle.
+- Hitboxes that come out together share their first frame, and the ones that end together share their last. For smash attacks, the frames count from when the charge is let go.
+- The frames of throws and rapid jabs can't be changed here.
+- You can't add hitboxes to a move that has none, or change what else a move does. Open the converted `Fit<Name>.pac` in a moveset editor for that.
+
+## The skeleton
+
+The converted model has a skeleton in the style of Brawl's. The bones have Brawl's names (`L1stNa` instead of `LIndex1N`), the fingers hang from the hand, and the body, arms, legs and fingers point the way they do on Brawl's own characters. The animations, hitboxes and hurtboxes are turned to match.
+
+## Using Brawl animations
+
+Any animation can come from a Brawl character instead. Select it in the list and pick the character in the box above the Brawl view. It uses that character's animation of the same name, and the second box changes it to another one. To change several at once, select them with Ctrl or Shift first. Pick Smash 4 to go back.
+
+The box lists the characters in the same folder as the one you opened. A star marks the animations you changed. The choices are remembered for that character and go in when you convert.
+
+The animation is fitted to the model: steps get longer or shorter with the legs and the feet stay on the ground. Capes, skirts and hair use the movement of the nearest one the Brawl character has, and hang still if it has none. The face is the character's normal one.
+
+Hitboxes still come out on the frames of the Smash 4 move, so an attack may need its frames changed under Moves.
+
+## Trimming the animations yourself
+
+Smash 4 has a key on every frame, which is more than Brawl has room for. The converter normally drops the keys that make the least difference until the file fits.
+
+Tick "Keep all keyframes" next to Convert to skip that and do it by hand. The motion file then has a key on every frame for everything that moves, and you can edit it in BrawlCrate. Most characters end up well over the limit, and the game won't load them until enough keys are gone. `notes.txt` says how much has to go and lists the size of each animation.
+
+BrawlCrate uses up to three times the room for each key in an animation you change, so check the size of the file after saving. Hair, capes and fingers are good places to start.
+
 ## Blender files
 
 The `blender` folder has one .blend for each costume, with the converted model, its bones, weights and textures. Bone, mesh and material names are the same as in the converted files, so the model can be edited and exported to use in BrawlCrate. They open in Blender 2.93 and newer.
@@ -67,6 +100,7 @@ Not every character has been tested, on either side. The conversion works the sa
 ## What doesn't convert
 
 - Specials that need their own code, like counters, reflectors, traps, and command grabs. The animation plays and any hitboxes work.
+- Specials with several parts. The move plays its first part, plus the next one that hits if the first doesn't.
 - Final Smash. It plays the start of the Smash 4 one, with the hitboxes that part has.
 - Sounds. The moves use hit and swing sounds that all of Brawl's characters share, and the voice is silent.
 - The Smash 4 sounds and menu art are saved as .wav and .png. They still have to go into the sound bank and menu files.
@@ -76,7 +110,9 @@ Not every character has been tested, on either side. The conversion works the sa
 ## Command line
 
     smash4porter <dump> list
-    smash4porter <dump> convert <character> <brawl character folder> <output folder>
+    smash4porter <dump> convert [-allkeys] <character> <brawl character folder> <output folder>
+
+`-allkeys` is the same as ticking "Keep all keyframes".
 
 ## Building
 

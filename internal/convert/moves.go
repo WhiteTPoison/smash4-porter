@@ -53,6 +53,8 @@ type Moves struct {
 	Clips map[string]int
 	Base  []brawl.Bone
 	Log   []string
+	Edits Edits
+	List  []Move // the moves that hit, as converted
 
 	at     map[string]int
 	subs   []string
@@ -96,6 +98,7 @@ func (v *Moves) Convert() (err error) {
 	v.retimeScripts()
 	v.voices()
 	v.share()
+	v.edit()
 	v.Set.Neutral(old)
 	return nil
 }
@@ -283,8 +286,15 @@ func hit(a []uint32, id int, at [3]float64, bone int) Event {
 	if el > 0x16 {
 		el = 0
 	}
+	b := brawl.F
+	return brawl.E(0x06000D00, brawl.I(bone<<16|id), brawl.I(max(1, dmg)), brawl.U(angle), brawl.U(a[6]<<16|a[5]&0xFFFF), brawl.U(a[7]),
+		b(sm4.F(a[8])), b(at[0]), b(at[1]), b(at[2]), b(0), b(sm4.F(a[14])), b(sm4.F(a[15])), brawl.U(hitFlags(dmg, el)))
+}
+
+// hitFlags has the effect of a hitbox and the sound that goes with it.
+func hitFlags(dmg int, effect uint32) uint32 {
 	flags := uint32(0x39030200)
-	if el == 2 {
+	if effect == 2 {
 		flags = 0x3C430600
 	}
 	switch {
@@ -293,9 +303,7 @@ func hit(a []uint32, id int, at [3]float64, bone int) Event {
 	case dmg >= 5:
 		flags |= 0x40
 	}
-	b := brawl.F
-	return brawl.E(0x06000D00, brawl.I(bone<<16|id), brawl.I(max(1, dmg)), brawl.U(angle), brawl.U(a[6]<<16|a[5]&0xFFFF), brawl.U(a[7]),
-		b(sm4.F(a[8])), b(at[0]), b(at[1]), b(at[2]), b(0), b(sm4.F(a[14])), b(sm4.F(a[15])), brawl.U(flags|el))
+	return flags | effect
 }
 
 func (v *Moves) translate(w []uint32, cut int, air, smash bool) (out []timed, hits int) {
@@ -325,10 +333,11 @@ func (v *Moves) translate(w []uint32, cut int, air, smash bool) (out []timed, hi
 				a := w[i+1 : i+1+n]
 				at := [3]float64{sm4.F(a[9]), sm4.F(a[10]), sm4.F(a[11])}
 				b := v.bone(a[2])
+				at = v.M.spot(b, at)
 				out = append(out, timed{frame, hit(a, int(a[0]%5), at, b)})
 				hits++
 				if stretched(c) && a[0] < 2 {
-					end := [3]float64{sm4.F(a[n-3]), sm4.F(a[n-2]), sm4.F(a[n-1])}
+					end := v.M.spot(b, [3]float64{sm4.F(a[n-3]), sm4.F(a[n-2]), sm4.F(a[n-1])})
 					if d := math.Hypot(math.Hypot(at[0]-end[0], at[1]-end[1]), at[2]-end[2]); d > 0.5 {
 						out = append(out, timed{frame, hit(a, int(a[0]+3), end, b)})
 					}

@@ -46,7 +46,12 @@ type Model struct {
 	excluded map[string]bool
 	cut      map[string]bool
 	held     map[int]bool
-	first    []sm4.Bone
+
+	before, first []sm4.Bone // the rest pose of the first costume in Smash 4 and Brawl
+	turn          []sm4.Mat  // from Smash 4's axes to Brawl's
+	chain         [][]int    // a bone, after those that were between it and its parent
+	old           []int      // parents in Smash 4
+	uneven        map[int]bool
 }
 
 func Build(f *fighter.Fighter, anims []string, opt Options) *Model {
@@ -66,6 +71,7 @@ func (m *Model) pick() {
 	rest := f.Vis("Wait1")
 	sig, uses := map[string][]byte{}, map[string]int{}
 	moved := map[int]bool{}
+	uneven := map[int]bool{} // bones that an animation stretches
 	for _, a := range m.anims {
 		v := f.Vis(a)
 		n := 1
@@ -73,6 +79,11 @@ func (m *Model) pick() {
 			n = an.Frames
 			for b, t := range an.Tracks {
 				moved[b] = moved[b] || len(t.T) > 0
+				for _, s := range t.S {
+					if max(s[0], s[1], s[2])-min(s[0], s[1], s[2]) > 0.05 {
+						uneven[b] = true
+					}
+				}
 			}
 		}
 		for _, o := range f.Objects {
@@ -89,6 +100,7 @@ func (m *Model) pick() {
 			}
 		}
 	}
+	m.uneven = uneven
 	for _, i := range f.Uneven() {
 		if !moved[i] {
 			m.held[i] = true
@@ -116,7 +128,10 @@ func (m *Model) pick() {
 		spare = spare[1:]
 	}
 	names := map[string]string{}
-	used := map[string]bool{}
+	used, taken := map[string]bool{}, map[string]bool{}
+	for _, b := range f.Bones {
+		taken[boneName(b.Name)] = true
+	}
 	for _, o := range f.Objects {
 		if m.excluded[o] {
 			continue
@@ -129,7 +144,7 @@ func (m *Model) pick() {
 		s += fmt.Sprint(start)
 		if names[s] == "" {
 			n := clean(fighter.Short(o)) + "M"
-			for i := 2; used[n] || f.Bone(n) >= 0; i++ {
+			for i := 2; used[n] || f.Bone(n) >= 0 || taken[n]; i++ {
 				n = fmt.Sprintf("%sM%d", clean(fighter.Short(o)), i)
 			}
 			used[n] = true
@@ -163,70 +178,6 @@ func (m *Model) heaviest() int {
 var odd = regexp.MustCompile(`\W+`)
 
 func clean(s string) string { return strings.Trim(odd.ReplaceAllString(s, "_"), "_") }
-
-func (m *Model) skeleton() {
-	f := m.F
-	old := f.Bones
-	one := [3]float64{1, 1, 1}
-	add := func(name string, parent int) int {
-		m.Bones = append(m.Bones, sm4.Bone{Name: name, Parent: parent, S: one})
-		return len(m.Bones) - 1
-	}
-	top := add("TopN", -1)
-	kids := map[int][]int{}
-	for i, b := range old {
-		kids[b.Parent] = append(kids[b.Parent], i)
-	}
-	var walk func(i, parent int)
-	walk = func(i, parent int) {
-		b := old[i]
-		b.Parent = parent
-		if b.Name == "RotN" {
-			b.Name = "XRotN"
-		}
-		if m.held[i] {
-			b.Parent = add(b.Name+"_Base", parent)
-		}
-		m.Bones = append(m.Bones, b)
-		at := len(m.Bones) - 1
-		m.From[i] = at
-		if b.Name == "XRotN" {
-			at = add("YRotN", at)
-		}
-		for _, k := range kids[i] {
-			walk(k, at)
-		}
-	}
-	for _, k := range kids[-1] {
-		walk(k, top)
-	}
-	// keep these last so bone ids match across costumes
-	var vis []string
-	for n := range m.Shown {
-		vis = append(vis, n)
-	}
-	sort.Strings(vis)
-	for _, n := range vis {
-		add(n, top)
-	}
-	m.first = m.place(f.First)
-	m.Bones = m.place(f.Bones)
-}
-
-// place puts a costume's bones where they are at rest. Where costumes differ in a
-// bone that no animation moves, the bone's parent has the position.
-func (m *Model) place(from []sm4.Bone) []sm4.Bone {
-	out := append([]sm4.Bone{}, m.Bones...)
-	for i, b := range from {
-		o := &out[m.From[i]]
-		o.T, o.R, o.S = b.T, b.R, b.S
-		if m.held[i] {
-			out[o.Parent].T, o.T = b.T, [3]float64{}
-		}
-	}
-	sm4.Pose(out)
-	return out
-}
 
 type picture struct {
 	name   string

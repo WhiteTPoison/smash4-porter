@@ -30,6 +30,7 @@ type Base struct {
 	extra  int // size of what is in a costume besides the model and textures
 	path   []*brawl.Entry
 	kept   []*brawl.Res
+	clips  []*brawl.Res
 	twin   *Base // the other motion file, when a mod brings one under another name
 }
 
@@ -155,6 +156,7 @@ func (b *Base) animations(p *brawl.Pac, path []*brawl.Entry) error {
 				b.kept = append(b.kept, r)
 			case r.Folder != brawl.AnimsF:
 			default:
+				b.clips = append(b.clips, r)
 				b.Slots = append(b.Slots, Slot{Name: r.Name, Frames: r.Frames(), Loop: r.Loops()})
 			}
 		}
@@ -210,8 +212,18 @@ type Job struct {
 	Out      string
 	Progress func(step string, done float64)
 	Notes    []string
+	Edits    Edits
+	Swaps    Swaps
+	AllKeys  bool // leave the animations for the user to trim
 
+	Over   int // how far the motion file is over the limit, in bytes
 	shadow []int
+	sizes  []size
+}
+
+type size struct {
+	name  string
+	bytes int
 }
 
 func (j *Job) note(f string, a ...any) { j.Notes = append(j.Notes, fmt.Sprintf(f, a...)) }
@@ -250,6 +262,7 @@ func (j *Job) Run() error {
 		j.F = f
 	}
 	slots := Plan(j.F, j.Base.Slots)
+	useSwaps(slots, j.Swaps)
 	anims := UsedAnims(slots)
 	opt := Defaults
 	m := Build(j.F, anims, opt)
@@ -270,17 +283,26 @@ func (j *Job) Run() error {
 	}
 
 	tol := Fine
+	if j.AllKeys {
+		tol = Every
+	}
 	var motion, clips []byte
 	var err error
 	lengths := map[string]int{}
 	limit := max(motionRoom, len(j.Base.motion.Bytes()))
 	for try := 0; ; try++ {
 		var list []*brawl.Res
+		j.sizes = nil
 		for i, s := range slots {
 			if s.Same != "" {
 				continue
 			}
-			c, err := m.Clip(s.Name, s.Pieces, tol)
+			var c *Clip
+			if s.Swap != nil {
+				c, err = m.Swapped(s.Name, *s.Swap, tol)
+			} else {
+				c, err = m.Clip(s.Name, s.Pieces, tol)
+			}
 			if err != nil {
 				return err
 			}
@@ -288,6 +310,7 @@ func (j *Job) Run() error {
 			lengths[s.Name] = c.Frames
 			a, vis := m.Resources(c)
 			list = append(list, a)
+			j.sizes = append(j.sizes, size{s.Name, a.Size()})
 			if vis != nil && !strings.HasPrefix(s.Name, "ItemHand") {
 				list = append(list, vis)
 			}
@@ -304,14 +327,21 @@ func (j *Job) Run() error {
 		if motion, err = j.Base.put(clips, j.rename()); err != nil {
 			return err
 		}
-		if len(motion) <= limit || try == 5 {
+		if len(motion) <= limit || try == 5 || j.AllKeys {
 			break
 		}
 		for k := range tol {
 			tol[k] *= 1.5
 		}
 	}
-	if len(motion) > limit {
+	j.Over = max(0, len(motion)-limit)
+	switch {
+	case j.AllKeys && j.Over > 0:
+		j.note("%s has every keyframe and is %d KB. The game has room for %d KB, so %d KB has to go before it loads. The sizes are at the end of this file.",
+			j.Base.Motion, len(motion)>>10, limit>>10, (j.Over+1023)>>10)
+	case j.AllKeys:
+		j.note("%s has every keyframe and is %d KB, which fits in the game's %d KB.", j.Base.Motion, len(motion)>>10, limit>>10)
+	case j.Over > 0:
 		j.note("The animation file is %d KB, over the %d KB limit.", len(motion)>>10, limit>>10)
 	}
 	if err := os.WriteFile(filepath.Join(files, j.Base.Motion), motion, 0o644); err != nil {
@@ -325,37 +355,36 @@ func (j *Job) Run() error {
 			return err
 		}
 	}
-	var guesses []string
+	var guesses, swaps []string
 	for _, s := range slots {
+		if s.Swap != nil {
+			swaps = append(swaps, fmt.Sprintf("%s (%s from %s)", s.Name, s.Swap.Name, filepath.Base(s.Swap.Folder)))
+		}
 		if s.Guess {
 			guesses = append(guesses, s.Name)
 		}
+	}
+	if len(swaps) > 0 {
+		j.note("These animations are from Brawl: %s. Hitboxes still come out on the frames they have in Smash 4.", strings.Join(swaps, ", "))
 	}
 	if len(guesses) > 0 {
 		j.note("Smash 4 has nothing for these animations, so they hold a plain pose: %s.", strings.Join(guesses, ", "))
 	}
 
 	j.Progress("Converting the moveset", 0.5)
-	var raw []byte
-	raw, err = os.ReadFile(filepath.Join(j.Base.Dir, j.Base.Moveset))
+	set, err := j.Base.moveset()
 	if err != nil {
 		return err
 	}
-	if raw, err = brawl.Unpack(raw); err != nil {
-		return err
-	}
-	set, err := brawl.OpenMoveset(raw)
-	if err != nil {
-		return fmt.Errorf("%s: %w", j.Base.Moveset, err)
-	}
-	v := &Moves{F: j.F, M: m, Set: set, Slots: slots, Clips: lengths, Base: j.Base.Bones}
+	v := &Moves{F: j.F, M: m, Set: set, Slots: slots, Clips: lengths, Base: j.Base.Bones, Edits: j.Edits}
 	if err = v.Convert(); err != nil {
 		return err
 	}
 	j.Notes = append(j.Notes, v.Log...)
 	j.shadow = m.ShadowBones()
 	set.SetShadowBones(j.shadow)
-	if raw, err = brawl.Blank(set.Save(), j.rename()); err != nil {
+	raw, err := brawl.Blank(set.Save(), j.rename())
+	if err != nil {
 		return err
 	}
 	if err = os.WriteFile(filepath.Join(files, j.Base.Moveset), raw, 0o644); err != nil {
@@ -660,5 +689,15 @@ func (j *Job) report(files string) error {
 	p("- %s's props, effects and voice are gone. The converted moves use sounds that all characters share.", j.Base.Name)
 	p("- File names and a few value names inside %s still say %s, because the game looks for them.", j.Base.Moveset, j.Base.Name)
 	p("- Kirby's copy of %s is not changed.", j.Base.Name)
+	if j.AllKeys {
+		p("")
+		p("BrawlCrate uses up to three times the room for each key in an animation you edit, so go by the size of the saved file.")
+		p("")
+		p("Animations in %s, largest first:", j.Base.Motion)
+		sort.SliceStable(j.sizes, func(a, b int) bool { return j.sizes[a].bytes > j.sizes[b].bytes })
+		for _, s := range j.sizes {
+			p("%7.1f KB  %s", float64(s.bytes)/1024, s.name)
+		}
+	}
 	return os.WriteFile(filepath.Join(j.Out, "notes.txt"), []byte(b.String()), 0o644)
 }

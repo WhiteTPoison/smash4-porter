@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- The skeleton now has Brawl's bone names and directions, so animations from Brawl characters work on the model.
+- Animations can come from Brawl characters, fitted to the size of the converted one.
+- The Moves window changes the damage, angle, knockback, size, effect and frames of the converted attacks.
+- "Keep all keyframes" saves the animations without trimming them, to do it by hand in BrawlCrate.
+- Specials that only hit in a later part, like Ike's up special, now play that part too.
+- Fixed Ike's and Giga Mac's faces missing the mouth or eyelids.
+- Fixed Mega Man's eyes, Fox's and Falco's eyepieces, and the dark lips of Peach, Palutena and Zero Suit Samus.
+
 ## 0.0.1
 
 First release.

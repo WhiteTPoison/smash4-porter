@@ -48,6 +48,9 @@ type app struct {
 	button             *TButtonWidget
 	count              *TLabelWidget
 	meshes, convertBtn *TButtonWidget
+	moves              *TButtonWidget
+	source             source
+	keys               *TCheckbuttonWidget
 	costume            *TComboboxWidget
 	status, brawl      *TLabelWidget
 	load               atomic.Int32
@@ -97,7 +100,7 @@ func (a *app) run() {
 	}
 	App.WmTitle(title)
 	App.IconPhoto(DefaultIcon(), NewPhoto(Data(icon256)), NewPhoto(Data(icon32)), NewPhoto(Data(icon16)))
-	WmMinSize(App, 820, 460)
+	WmMinSize(App, 960, 460)
 	WmGeometry(App, "1080x640")
 	a.menu()
 
@@ -109,11 +112,18 @@ func (a *app) run() {
 	Grid(frame, Row(1), Column(0), Sticky("news"), Padx("0 6"))
 	Grid(body.TLabel(Txt("Animation")), Row(0), Column(1), Sticky("w"))
 	a.list, frame = scrolledList(body.Window, 20)
+	a.list.Configure(Selectmode("extended"))
 	Grid(frame, Row(1), Column(1), Sticky("news"), Padx("0 6"))
 	Bind(a.fighters, "<<ListboxSelect>>", Command(a.pick))
 	Bind(a.list, "<<ListboxSelect>>", Command(a.pickAnim))
-	for i, name := range []string{"Smash 4", "Brawl"} {
-		Grid(body.TLabel(Txt(name)), Row(0), Column(2+i), Sticky("w"))
+	for i := range 2 {
+		head := body.TFrame()
+		Grid(head, Row(0), Column(2+i), Sticky("ew"), Padx(fmt.Sprintf("0 %d", 6-6*i)), Pady("0 3"))
+		if i == 0 {
+			Pack(head.TLabel(Txt("Smash 4")), Side("left"))
+		} else {
+			a.buildSource(head)
+		}
 		c := body.Canvas(Width(260), Height(260), Background("#464a50"), Highlightthickness(0))
 		a.photos[i] = NewPhoto()
 		c.CreateImage(0, 0, Image(a.photos[i]), Anchor("nw"))
@@ -134,9 +144,20 @@ func (a *app) run() {
 	}))
 	a.count = row.TLabel(Width(10), Anchor("center"))
 	a.meshes = row.TButton(Txt("Meshes..."), State("disabled"), Command(a.edit))
+	a.moves = row.TButton(Txt("Moves..."), State("disabled"), Command(a.editMoves))
 	a.convertBtn = row.TButton(Txt("Convert..."), State("disabled"), Command(a.convert))
+	ticked := 0 // a bool shows as off
+	if a.set.Keys {
+		ticked = 1
+	}
+	a.keys = row.TCheckbutton(Txt("Keep all keyframes"), Variable(ticked), Command(func() {
+		a.set.Keys = a.keys.Variable() == "1"
+		a.set.save()
+	}))
 	Pack(a.button, Side("left"))
 	Pack(a.convertBtn, Side("right"))
+	Pack(a.keys, Side("right"), Padx("0 8"))
+	Pack(a.moves, Side("right"), Padx("0 10"))
 	Pack(a.meshes, Side("right"), Padx("0 6"))
 	a.costume = row.TCombobox(State("disabled"), Width(3), Textvariable(""))
 	Bind(a.costume, "<<ComboboxSelected>>", Command(a.pickCostume))
@@ -367,6 +388,8 @@ func (a *app) useBase(path string, quiet bool) {
 		a.set.Base = path
 		a.set.save()
 		a.brawl.Configure(Txt("Converting onto " + b.Name + "."))
+		a.listFolders()
+		a.fillAnims()
 		a.enable()
 	})
 }
@@ -374,7 +397,9 @@ func (a *app) useBase(path string, quiet bool) {
 func (a *app) enable() {
 	free := a.cur != nil && !a.busy && !a.building
 	a.meshes.Configure(State(state(free)))
+	a.moves.Configure(State(state(free && a.base != nil)))
 	a.convertBtn.Configure(State(state(free && a.base != nil)))
+	a.keys.Configure(State(state(!a.busy)))
 	a.fighters.Configure(State(state(!a.busy)))
 	if free {
 		a.costume.Configure(State("readonly"))
@@ -382,6 +407,7 @@ func (a *app) enable() {
 		a.costume.Configure(State("disabled"))
 	}
 	a.list.Configure(State(state(!a.busy)))
+	a.showSource()
 }
 
 func state(on bool) string {
@@ -394,6 +420,18 @@ func state(on bool) string {
 func fill(l *ListboxWidget, items []string) {
 	l.Delete(0, "end")
 	l.Insert("end", words(items)...)
+}
+
+func (a *app) fillAnims() {
+	at := selected(a.list)
+	var rows []string
+	for _, n := range a.anims {
+		rows = append(rows, a.label(n))
+	}
+	fill(a.list, rows)
+	if at >= 0 && at < len(rows) {
+		a.list.SelectionSet(at)
+	}
 }
 
 func selected(l *ListboxWidget) int {
@@ -457,12 +495,14 @@ func (a *app) pick() {
 		}
 		a.costume.Configure(Values(costumes), Textvariable("1"))
 		a.play.edit(func() { a.play.scene, a.play.clip, a.play.cam = s, nil, s.cam })
-		fill(a.list, a.anims)
+		a.listFolders()
+		a.fillAnims()
 		at := sort.SearchStrings(a.anims, want)
 		if at == len(a.anims) || a.anims[at] != want {
 			at = max(0, sort.SearchStrings(a.anims, "Wait1"))
 		}
 		at = min(at, len(a.anims)-1)
+		a.list.SelectionClear(0, "end")
 		a.list.SelectionSet(at)
 		a.list.See(at)
 		a.pickAnim()
@@ -517,10 +557,13 @@ func (a *app) playAnim(frame int) {
 	if i < 0 || s == nil || i >= len(a.anims) {
 		return
 	}
-	name, turn := a.anims[i], a.clipTurn.Add(1)
+	name := a.anims[i]
+	q := a.swapOf(name)
+	a.showSource()
+	turn := a.clipTurn.Add(1)
 	var c *clip
 	var err error
-	a.work("Loading "+name, func(func(string, float64)) { c, err = s.clip(name) }, func() {
+	a.work("Loading "+name, func(func(string, float64)) { c, err = s.clip(name, q) }, func() {
 		if a.clipTurn.Load() != turn || a.play.scene != s {
 			return
 		}
@@ -528,7 +571,7 @@ func (a *app) playAnim(frame int) {
 			a.say("%s", err.Error())
 			return
 		}
-		a.play.edit(func() { a.play.clip, a.play.frame = c, min(frame, c.anim.Frames-1) })
+		a.play.edit(func() { a.play.clip, a.play.frame = c, min(frame, c.frames-1) })
 	})
 }
 
@@ -563,6 +606,30 @@ func (a *app) edit() {
 	a.set.save()
 }
 
+func (a *app) editMoves() {
+	f, m, base := a.cur, a.play.scene.m, a.base
+	var list []convert.Move
+	var err error
+	a.busy = true
+	a.enable()
+	a.work("Reading the moves", func(func(string, float64)) { list, err = convert.ListMoves(f, m, base) }, func() {
+		a.busy = false
+		a.enable()
+		if err == nil && len(list) == 0 {
+			err = fmt.Errorf("None of the moves of %s hit.", f.Name)
+		}
+		if err != nil {
+			a.showError(err)
+			return
+		}
+		a.showWork()
+		if e, ok := editMoves(f.Name, list, a.set.Moves[f.Name]); ok {
+			a.set.Moves[f.Name] = e
+			a.set.save()
+		}
+	})
+}
+
 func (a *app) convert() {
 	out := pickFolder("Where should the converted files go?", a.set.Out)
 	if out == "" {
@@ -574,7 +641,7 @@ func (a *app) convert() {
 	a.busy = true
 	a.enable()
 	a.say("Converting %s...", a.cur.Name)
-	j := &convert.Job{Game: a.game, F: a.cur, Base: a.base, Out: out}
+	j := &convert.Job{Game: a.game, F: a.cur, Base: a.base, Out: out, AllKeys: a.set.Keys, Edits: a.set.Moves[a.cur.Name], Swaps: a.set.Swaps[a.cur.Name]}
 	var err error
 	a.work("Converting "+a.cur.Name, func(step func(string, float64)) {
 		j.Progress = step
@@ -588,6 +655,10 @@ func (a *app) convert() {
 		}
 		a.say("Saved in %s", out)
 		a.showWork()
-		MessageBox(Parent(App), Title(title), Icon("info"), Msg("Saved in "+out+".\n\nnotes.txt in that folder says what still has to be done by hand."))
+		msg := "Saved in " + out + ".\n\nnotes.txt in that folder says what still has to be done by hand."
+		if j.AllKeys && j.Over > 0 {
+			msg += "\n\nThe animations have every keyframe and are too big for the game until you trim them. The sizes are in notes.txt."
+		}
+		MessageBox(Parent(App), Title(title), Icon("info"), Msg(msg))
 	})
 }

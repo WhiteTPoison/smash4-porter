@@ -3,6 +3,8 @@ package fighter
 import (
 	"fmt"
 	"path"
+	"slices"
+	"strings"
 
 	"smash4-porter/internal/game"
 	"smash4-porter/internal/sm4"
@@ -173,7 +175,8 @@ func (f *Fighter) readFaces(g *game.Game, dir string) {
 }
 
 func (f *Fighter) addFaces(files map[string][]byte) {
-	on, seen := map[string]int{}, map[string]int{}
+	seen := map[string]bool{}
+	looks := map[string]int{} // how many animations start with these meshes
 	faces := map[string][]sm4.Switch{}
 	for n, b := range files {
 		anim, ok := sm4.AnimName(n)
@@ -185,15 +188,26 @@ func (f *Fighter) addFaces(files map[string][]byte) {
 			f.Notes = append(f.Notes, n+": "+err.Error())
 			continue
 		}
+		var on []string
 		for _, s := range sw {
 			if _, old := f.faceOn[s.Object]; old {
 				continue
 			}
-			seen[s.Object]++
+			seen[s.Object] = true
 			if s.At(0) {
-				on[s.Object]++
+				on = append(on, s.Object)
 			}
 			faces[anim] = append(faces[anim], s)
+		}
+		if len(on) > 0 {
+			slices.Sort(on)
+			looks[strings.Join(on, " ")]++
+		}
+	}
+	usual := ""
+	for l, n := range looks {
+		if n > looks[usual] || n == looks[usual] && l < usual {
+			usual = l
 		}
 	}
 	waits := 0
@@ -201,8 +215,8 @@ func (f *Fighter) addFaces(files map[string][]byte) {
 	for _, a := range idle {
 		waits += len(faces[a])
 	}
-	for o, n := range seen {
-		f.faceOn[o] = 2*on[o] > n && waits == 0
+	for o := range seen {
+		f.faceOn[o] = waits == 0 && slices.Contains(strings.Fields(usual), o)
 	}
 	for _, a := range idle {
 		for _, s := range faces[a] {

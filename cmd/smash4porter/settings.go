@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"smash4-porter/internal/convert"
 	"smash4-porter/internal/fighter"
 )
 
@@ -12,7 +13,10 @@ type settings struct {
 	Game  string                   `json:"smash4"`
 	Base  string                   `json:"brawl"`
 	Out   string                   `json:"output"`
+	Keys  bool                     `json:"all_keyframes"`
 	Parts map[string]fighter.Parts `json:"meshes"`
+	Moves map[string]convert.Edits `json:"moves"`
+	Swaps map[string]convert.Swaps `json:"brawl_animations"`
 }
 
 func settingsFile() string {
@@ -32,6 +36,12 @@ func loadSettings() (s settings) {
 	}
 	if s.Parts == nil {
 		s.Parts = map[string]fighter.Parts{}
+	}
+	if s.Moves == nil {
+		s.Moves = map[string]convert.Edits{}
+	}
+	if s.Swaps == nil {
+		s.Swaps = map[string]convert.Swaps{}
 	}
 	return
 }

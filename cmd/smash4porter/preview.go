@@ -54,22 +54,29 @@ func newScene(f *fighter.Fighter, m *convert.Model) *scene {
 }
 
 type clip struct {
-	name string
-	anim *sm4.Anim
-	vis  *fighter.Vis
-	made *convert.Clip
+	name   string
+	anim   *sm4.Anim
+	vis    *fighter.Vis
+	made   *convert.Clip
+	frames int
 }
 
-func (s *scene) clip(name string) (*clip, error) {
+// clip has an animation from both games. With q the one for Brawl comes from a Brawl character.
+func (s *scene) clip(name string, q *convert.Swap) (*clip, error) {
 	a, err := s.f.Anim(name)
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.m.Clip(name, []convert.Piece{{Anim: name}}, convert.Fine)
+	var c *convert.Clip
+	if q != nil {
+		c, err = s.m.Swapped(name, *q, convert.Fine)
+	} else {
+		c, err = s.m.Clip(name, []convert.Piece{{Anim: name}}, convert.Fine)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &clip{name, a, s.f.Vis(name), c}, nil
+	return &clip{name, a, s.f.Vis(name), c, max(a.Frames, c.Frames)}, nil
 }
 
 type player struct {
@@ -106,7 +113,7 @@ func (p *player) run() {
 		left -= float64(step)
 		p.mu.Lock()
 		if p.playing && p.clip != nil && step > 0 {
-			p.frame = (p.frame + step) % max(1, p.clip.anim.Frames)
+			p.frame = (p.frame + step) % max(1, p.clip.frames)
 			p.stamp++
 		}
 		s, c, cam, frame, size, stamp := p.scene, p.clip, p.cam, p.frame, p.size, p.stamp
@@ -117,7 +124,8 @@ func (p *player) run() {
 		seen = stamp
 		var out [2]*image.RGBA
 		bones := make([]sm4.Bone, len(s.f.Bones))
-		c.anim.Pose(s.f.Bones, bones, frame)
+		still := min(frame, c.anim.Frames-1)
+		c.anim.Pose(s.f.Bones, bones, still)
 		if s.root >= 0 {
 			for k := range cam.Target {
 				cam.Target[k] += bones[s.root].World[k][3]
@@ -125,18 +133,19 @@ func (p *player) run() {
 		}
 		if w, h := size[0][0], size[0][1]; w > 0 && h > 0 {
 			im := image.NewRGBA(image.Rect(0, 0, w, h))
-			s.old.Draw(im, bones, func(o string) bool { return c.vis.Shown(o, frame) }, cam, view.Smash4{Lights: s.f.Lights})
+			s.old.Draw(im, bones, func(o string) bool { return c.vis.Shown(o, still) }, cam, view.Smash4{Lights: s.f.Lights})
 			out[0] = im
 		}
 		if w, h := size[1][0], size[1][1]; w > 0 && h > 0 {
 			im := image.NewRGBA(image.Rect(0, 0, w, h))
 			made := make([]sm4.Bone, len(s.m.Bones))
-			s.m.Pose(c.made, made, frame)
-			s.made.Draw(im, made, s.m.ShownAt(c.made, frame), cam, brawlLight)
+			at := min(frame, c.made.Frames-1)
+			s.m.Pose(c.made, made, at)
+			s.made.Draw(im, made, s.m.ShownAt(c.made, at), cam, brawlLight)
 			out[1] = im
 		}
 		p.mu.Lock()
-		p.pic, p.fresh, p.shown, p.frames = out, true, frame, c.anim.Frames
+		p.pic, p.fresh, p.shown, p.frames = out, true, frame, c.frames
 		p.mu.Unlock()
 	}
 }

@@ -237,6 +237,9 @@ func fill(dst *image.RGBA, depth []float32, w, y0, y1 int, m *Mesh, look Look, a
 			cover := 1.0
 			if m.Blend {
 				cover = t[3] / 255
+				if look.perPixel() {
+					cover *= max(0, min(1, p.color[3]))
+				}
 			}
 			for i := range col {
 				o[i] = uint8(min(255, col[i])*cover + float64(o[i])*(1-cover))
