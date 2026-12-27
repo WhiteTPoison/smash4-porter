@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -104,14 +102,10 @@ func (a *app) listFolders() {
 			q.folders = append(q.folders, dir)
 		}
 	}
-	add(a.base.Dir)
-	parent := filepath.Dir(a.base.Dir)
-	list, _ := os.ReadDir(parent)
-	for _, e := range list {
-		if m, _ := filepath.Glob(filepath.Join(parent, e.Name(), "Fit*Motion*.pac")); len(m) > 0 {
-			add(filepath.Join(parent, e.Name()))
-		}
+	for _, p := range a.places {
+		add(p)
 	}
+	add(a.base.Dir)
 	for _, d := range q.extra {
 		add(d)
 	}
@@ -128,9 +122,9 @@ func (a *app) listFolders() {
 }
 
 func (q *source) title(i int) string {
-	name := filepath.Base(q.folders[i])
+	name := placeName(q.folders[i])
 	for k, d := range q.folders[:i] {
-		if k != i && strings.EqualFold(filepath.Base(d), name) {
+		if k != i && placeName(d) == name {
 			return q.folders[i]
 		}
 	}
@@ -200,7 +194,7 @@ func (a *app) pickSource() {
 		a.swap("", "")
 		return
 	case elsewhere:
-		d := pickFolder("Pick a character's folder from an extracted Brawl disc (fighter/mario)", filepath.Dir(a.base.Dir))
+		d := pickFolder("Pick a character's folder from an extracted Brawl disc (fighter/mario)", a.set.Disc)
 		if d == "" {
 			a.showSource()
 			return
@@ -271,7 +265,7 @@ func (a *app) swap(folder, name string) {
 		a.list.SelectionSet(i)
 	}
 	a.playAnim(0)
-	who := filepath.Base(folder)
+	who := placeName(folder)
 	switch {
 	case len(missing) == 0:
 		a.say("")

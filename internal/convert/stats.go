@@ -29,7 +29,7 @@ var hopShares = []uint32{0x050, 0x054, 0x0C8, 0x1F0}
 func (v *Moves) stats() {
 	row := v.F.Stats
 	if row == nil {
-		v.say("Smash 4's walk speed, weight and so on were not found, so those are still the Brawl character's")
+		v.say("Smash 4's walk speed, weight and so on were not found, so those are still the Brawl character's.")
 		return
 	}
 	at := v.Set.Attributes()
@@ -57,7 +57,7 @@ func (v *Moves) stats() {
 		}
 	}
 	if !jumps && int(row[34]) != int(v.Set.Word(at+0x060)) {
-		v.say("The Brawl character's extra jumps are part of its own code, so it keeps them")
+		v.say("The Brawl character's extra jumps are part of its own code, so it keeps them.")
 	}
 	set(shieldSize, row[45]/1.2)
 }

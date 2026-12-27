@@ -27,7 +27,8 @@ var opened struct {
 func OpenOnce(dir string) (*Base, error) {
 	opened.Lock()
 	defer opened.Unlock()
-	if b := opened.list[dir]; b != nil {
+	key := Disc + "|" + dir
+	if b := opened.list[key]; b != nil {
 		return b, nil
 	}
 	b, err := OpenBase(dir)
@@ -37,7 +38,7 @@ func OpenOnce(dir string) (*Base, error) {
 	if opened.list == nil || len(opened.list) > 8 {
 		opened.list = map[string]*Base{}
 	}
-	opened.list[dir] = b
+	opened.list[key] = b
 	return b, nil
 }
 

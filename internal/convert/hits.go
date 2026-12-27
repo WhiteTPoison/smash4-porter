@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -30,6 +29,7 @@ type Hit struct {
 // Move is what a subaction hits with.
 type Move struct {
 	Name   string
+	Sub    int
 	Frames int
 	Timed  bool // the frames can be changed
 	Hits   []Hit
@@ -301,6 +301,7 @@ func (v *Moves) edit() {
 		}
 		ev := v.Set.Script(brawl.Main, s)
 		m := readMove(name, ev, v.Clips[v.clipOf(name)])
+		m.Sub = s
 		if len(m.Hits) == 0 {
 			continue
 		}
@@ -315,7 +316,7 @@ func (v *Moves) edit() {
 		}
 		if !slices.Equal(e.Was, m.Hits) || len(e.Now) != len(e.Was) {
 			if first {
-				v.say("%s: your changes don't fit its hitboxes anymore, so they were left out", name)
+				v.left("%s: your changes don't fit its hitboxes anymore, so they were left out.", v.title(s))
 			}
 			continue
 		}
@@ -325,7 +326,7 @@ func (v *Moves) edit() {
 			v.Set.SetScript(brawl.Sfx, s, swings(rowsOf(ev)))
 		}
 		if first {
-			v.say("%s: has your changes", name)
+			v.say("%s has your changes.", v.title(s))
 		}
 	}
 }
@@ -363,7 +364,7 @@ func ListMoves(f *fighter.Fighter, m *Model, b *Base) ([]Move, error) {
 }
 
 func (b *Base) moveset() (*brawl.Moveset, error) {
-	raw, err := os.ReadFile(filepath.Join(b.Dir, b.Moveset))
+	raw, err := os.ReadFile(b.files[b.Moveset])
 	if err != nil {
 		return nil, err
 	}

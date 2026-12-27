@@ -52,7 +52,10 @@ type app struct {
 	source             source
 	keys               *TCheckbuttonWidget
 	costume            *TComboboxWidget
-	status, brawl      *TLabelWidget
+	status             *TLabelWidget
+	onto               *TComboboxWidget
+	file               *MenuWidget
+	places             []string // the folders in onto
 	load               atomic.Int32
 	clipTurn           atomic.Int32
 	busy, building     bool
@@ -108,7 +111,7 @@ func (a *app) run() {
 	Pack(body, Fill("both"), Expand(true))
 	var frame *TFrameWidget
 	Grid(body.TLabel(Txt("Character")), Row(0), Column(0), Sticky("w"))
-	a.fighters, frame = scrolledList(body.Window, 16)
+	a.fighters, frame = scrolledList(body.Window, 20)
 	Grid(frame, Row(1), Column(0), Sticky("news"), Padx("0 6"))
 	Grid(body.TLabel(Txt("Animation")), Row(0), Column(1), Sticky("w"))
 	a.list, frame = scrolledList(body.Window, 20)
@@ -168,12 +171,15 @@ func (a *app) run() {
 
 	foot := body.TFrame()
 	Grid(foot, Row(3), Column(0), Columnspan(4), Sticky("ew"), Pady("8 0"))
-	a.brawl = foot.TLabel(Txt("No Brawl character opened."))
+	a.onto = foot.TCombobox(State("disabled"), Width(18), Height(20), Textvariable(""))
+	Bind(a.onto, "<<ComboboxSelected>>", Command(a.pickBase))
 	a.status = foot.TLabel(Txt("Open your Smash 4 dump from the File menu."))
-	Pack(a.brawl, Side("right"), Padx("12 0"))
+	Pack(a.onto, Side("right"), Padx("6 0"))
+	Pack(foot.TLabel(Txt("Replaces")), Side("right"), Padx("12 0"))
 	Pack(a.status, Side("left"), Fill("x"), Expand(true))
 
 	go a.play.run()
+	a.listPlaces()
 	if a.set.Base != "" {
 		a.useBase(a.set.Base, true)
 	}
@@ -194,7 +200,11 @@ func (a *app) menu() {
 	file := bar.Menu(Tearoff(false))
 	file.AddCommand(Lbl("Open Smash 4 dump..."), Underline(13), Accelerator(key+"+O"), Command(a.openDump))
 	file.AddCommand(Lbl("Open Smash 4 content folder..."), Underline(21), Command(a.openFolder))
-	file.AddCommand(Lbl("Open Brawl character folder..."), Underline(5), Accelerator(key+"+B"), Command(a.openBase))
+	file.AddSeparator()
+	file.AddCommand(Lbl("Open Brawl fighter folder..."), Underline(5), Accelerator(key+"+B"), Command(a.openBrawl))
+	file.AddCommand(Lbl("Open mod's fighter folder..."), Underline(5), Accelerator(key+"+M"), Command(a.openMod))
+	file.AddCommand(Lbl("Close mod"), Underline(0), Command(a.closeMod))
+	a.file = file
 	if runtime.GOOS != "darwin" {
 		file.AddSeparator()
 		file.AddCommand(Lbl("Exit"), Underline(1), Command(func() { Destroy(App) }))
@@ -215,7 +225,8 @@ func (a *app) menu() {
 	bar.AddCascade(Lbl("View"), Underline(0), Mnu(look))
 	App.Configure(Mnu(bar))
 	Bind(App, "<"+mod+"-o>", Command(a.openDump))
-	Bind(App, "<"+mod+"-b>", Command(a.openBase))
+	Bind(App, "<"+mod+"-b>", Command(a.openBrawl))
+	Bind(App, "<"+mod+"-m>", Command(a.openMod))
 }
 
 func (a *app) refresh() {
@@ -332,15 +343,6 @@ func (a *app) openFolder() {
 	}
 }
 
-func (a *app) openBase() {
-	if a.busy {
-		return
-	}
-	if d := pickFolder("Pick a character's folder from an extracted Brawl disc (fighter/mario)", a.set.Base); d != "" {
-		a.useBase(d, false)
-	}
-}
-
 func (a *app) useGame(path string, quiet bool) {
 	a.say("Opening %s...", path)
 	var g *game.Game
@@ -352,7 +354,7 @@ func (a *app) useGame(path string, quiet bool) {
 			for n := range fighter.List(g) {
 				names = append(names, n)
 			}
-			sort.Strings(names)
+			sort.Slice(names, func(i, k int) bool { return fighter.FullName(names[i]) < fighter.FullName(names[k]) })
 			if len(names) == 0 {
 				err = fmt.Errorf("There are no characters in that dump.")
 			}
@@ -369,7 +371,11 @@ func (a *app) useGame(path string, quiet bool) {
 		a.game, a.names = g, names
 		a.set.Game = path
 		a.set.save()
-		fill(a.fighters, names)
+		var full []string
+		for _, n := range names {
+			full = append(full, fighter.FullName(n))
+		}
+		fill(a.fighters, full)
 		a.say("%d characters.", len(names))
 	})
 }
@@ -379,6 +385,7 @@ func (a *app) useBase(path string, quiet bool) {
 	var err error
 	a.work("Opening the Brawl character", func(func(string, float64)) { b, err = convert.OpenBase(path) }, func() {
 		if err != nil {
+			a.showPlace()
 			if !quiet {
 				a.showError(err)
 			}
@@ -387,10 +394,15 @@ func (a *app) useBase(path string, quiet bool) {
 		a.base = b
 		a.set.Base = path
 		a.set.save()
-		a.brawl.Configure(Txt("Converting onto " + b.Name + "."))
+		a.showPlace()
 		a.listFolders()
 		a.fillAnims()
 		a.enable()
+		if a.cur != nil {
+			a.say("%s replaces %s.", fighter.FullName(a.cur.Name), placeName(path))
+		} else if a.game != nil {
+			a.say("Pick a character from the list on the left.")
+		}
 	})
 }
 
@@ -400,6 +412,11 @@ func (a *app) enable() {
 	a.moves.Configure(State(state(free && a.base != nil)))
 	a.convertBtn.Configure(State(state(free && a.base != nil)))
 	a.keys.Configure(State(state(!a.busy)))
+	if len(a.places) > 0 && !a.busy {
+		a.onto.Configure(State("readonly"))
+	} else {
+		a.onto.Configure(State("disabled"))
+	}
 	a.fighters.Configure(State(state(!a.busy)))
 	if free {
 		a.costume.Configure(State("readonly"))
@@ -458,13 +475,14 @@ func (a *app) pick() {
 	name, turn := a.names[i], a.load.Add(1)
 	parts, edited := a.set.Parts[name]
 	g, base := a.game, a.base
-	a.say("Loading %s...", name)
+	who := fighter.FullName(name)
+	a.say("Loading %s...", who)
 	a.building = true
 	a.enable()
 	var f *fighter.Fighter
 	var s *scene
 	var err error
-	a.work("Loading "+name, func(step func(string, float64)) {
+	a.work("Loading "+who, func(step func(string, float64)) {
 		step("Reading the model and animations", -1)
 		if f, err = fighter.Load(g, name, 0); err != nil || a.load.Load() != turn {
 			return
@@ -507,7 +525,7 @@ func (a *app) pick() {
 		a.list.See(at)
 		a.pickAnim()
 		a.enable()
-		t := fmt.Sprintf("%s: %d triangles in Brawl.", name, s.m.Tris)
+		t := fmt.Sprintf("%s: %d triangles in Brawl.", who, s.m.Tris)
 		if len(s.m.Dropped) > 0 {
 			t += " Left out to save room: " + strings.Join(s.m.Dropped, ", ")
 		}
@@ -616,14 +634,14 @@ func (a *app) editMoves() {
 		a.busy = false
 		a.enable()
 		if err == nil && len(list) == 0 {
-			err = fmt.Errorf("None of the moves of %s hit.", f.Name)
+			err = fmt.Errorf("None of the moves of %s hit.", fighter.FullName(f.Name))
 		}
 		if err != nil {
 			a.showError(err)
 			return
 		}
 		a.showWork()
-		if e, ok := editMoves(f.Name, list, a.set.Moves[f.Name]); ok {
+		if e, ok := editMoves(fighter.FullName(f.Name), list, a.set.Moves[f.Name]); ok {
 			a.set.Moves[f.Name] = e
 			a.set.save()
 		}
@@ -637,13 +655,16 @@ func (a *app) convert() {
 	}
 	a.set.Out = out
 	a.set.save()
+	who, over := fighter.FullName(a.cur.Name), fighter.FullName(a.base.Name)
+	// Windows drops a dot at the end
+	out = filepath.Join(out, strings.TrimRight(who+" on "+over, "."))
 	a.stop()
 	a.busy = true
 	a.enable()
-	a.say("Converting %s...", a.cur.Name)
+	a.say("Converting %s...", who)
 	j := &convert.Job{Game: a.game, F: a.cur, Base: a.base, Out: out, AllKeys: a.set.Keys, Edits: a.set.Moves[a.cur.Name], Swaps: a.set.Swaps[a.cur.Name]}
 	var err error
-	a.work("Converting "+a.cur.Name, func(step func(string, float64)) {
+	a.work("Converting "+who, func(step func(string, float64)) {
 		j.Progress = step
 		err = j.Run()
 	}, func() {

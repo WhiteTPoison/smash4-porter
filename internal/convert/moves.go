@@ -53,6 +53,7 @@ type Moves struct {
 	Clips map[string]int
 	Base  []brawl.Bone
 	Log   []string
+	Todo  []string // what is left to do by hand
 	Edits Edits
 	List  []Move // the moves that hit, as converted
 
@@ -60,9 +61,21 @@ type Moves struct {
 	subs   []string
 	weapon *fighter.Shot
 	done   map[int]bool
+
+	harmless []int // sub actions that only hit in Brawl
 }
 
-func (v *Moves) say(f string, a ...any) { v.Log = append(v.Log, fmt.Sprintf(f, a...)) }
+func (v *Moves) say(f string, a ...any)  { v.Log = append(v.Log, fmt.Sprintf(f, a...)) }
+func (v *Moves) left(f string, a ...any) { v.Todo = append(v.Todo, fmt.Sprintf(f, a...)) }
+
+// title is what a move is called, with where to find it in a moveset editor.
+func (v *Moves) title(sub int) string {
+	n := v.subs[sub]
+	if s := MoveName(n); s != n {
+		return fmt.Sprintf("%s (%s, sub action %X)", s, n, sub)
+	}
+	return fmt.Sprintf("%s (sub action %X)", n, sub)
+}
 
 func (v *Moves) Convert() (err error) {
 	defer func() {
@@ -95,12 +108,25 @@ func (v *Moves) Convert() (err error) {
 	v.throws()
 	v.specials()
 	v.finish()
+	v.harmlessNote()
 	v.retimeScripts()
 	v.voices()
 	v.share()
 	v.edit()
 	v.Set.Neutral(old)
 	return nil
+}
+
+func (v *Moves) harmlessNote() {
+	var list []string
+	for _, s := range v.harmless {
+		if !v.done[s] {
+			list = append(list, fmt.Sprintf("%s (%X)", v.subs[s], s))
+		}
+	}
+	if len(list) > 0 {
+		v.say("Smash 4 has no hitboxes for these sub actions, so they don't hit: %s.", strings.Join(list, ", "))
+	}
 }
 
 func (v *Moves) script(names ...string) []uint32 {
@@ -177,7 +203,9 @@ func (v *Moves) normals() {
 		}
 		w := v.script(names...)
 		if w == nil {
-			v.say("%s: Smash 4 has no hitboxes for it, so it doesn't hit", name)
+			if name != "NONE" && !strings.HasPrefix(name, "Dummy") {
+				v.harmless = append(v.harmless, s)
+			}
 			v.Set.SetScript(brawl.Main, s, unhit(old))
 			v.Set.SetScript(brawl.Gfx, s, nil)
 			v.Set.SetScript(brawl.Sfx, s, nil)
@@ -204,7 +232,7 @@ func (v *Moves) normals() {
 			noise = swings(rows)
 			done[name], loud[name] = ev, noise
 			if n == 0 {
-				v.say("%s: no hitboxes of its own; it hits with something the tool doesn't carry over", name)
+				v.left("%s doesn't hit. In Smash 4 it hits with something that isn't in its script, such as a projectile.", v.title(s))
 			}
 		}
 		v.Set.SetScript(brawl.Main, s, ev)
@@ -560,8 +588,12 @@ func (v *Moves) specials() {
 			ground = air
 		}
 		if ground < 0 {
-			v.say("Special%s: the base fighter has no animation for it, so it stays as it was", k.kind)
+			v.left("%s: the Brawl character has no animation of its own for it, so it still does what it did.", MoveName("Special"+k.kind))
 			continue
+		}
+		title := v.title(ground)
+		if kind, _ := specialOf(v.subs[ground]); !strings.HasPrefix(v.subs[ground], "Special") {
+			title = fmt.Sprintf("%s (%s, sub action %X)", MoveName("Special"+kind), v.subs[ground], ground)
 		}
 		hits, rises := 0, false
 		var shot *fighter.Shot
@@ -593,11 +625,14 @@ func (v *Moves) specials() {
 		}
 		v.Set.SetAction(k.status, ev, nil)
 		if shot != nil {
-			v.say("Special%s: sends out its projectile (%s). The path is an estimate, and it disappears when the move ends", k.kind, shot.Weapon)
+			v.left("%s sends out its projectile (%s), but the path is an estimate and it disappears when the move ends.", title, shot.Weapon)
 		} else if hits == 0 {
-			v.say("Special%s: plays its animation but doesn't hit; its projectile or effect has to be made by hand", k.kind)
+			v.left("%s plays its animation but doesn't hit. What it does in Smash 4 is in its code.", title)
 		} else {
-			v.say("Special%s: %d hitboxes", k.kind, hits)
+			v.say("%s has %d hitboxes.", title, hits)
+		}
+		if k.kind == "Hi" && !rises {
+			v.left("%s rises with momentum events, because Smash 4 moves the character in code. Adjust their speeds to get the right height.", title)
 		}
 	}
 }

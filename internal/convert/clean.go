@@ -127,7 +127,7 @@ func (v *Moves) hurtboxes() {
 			Bone: b, Zone: int(r[8]) & 3, Part: int(r[9]) & 3})
 	}
 	if len(list) == 0 {
-		v.say("Smash 4's hurtboxes were not found, so the ones of the Brawl character stay")
+		v.say("Smash 4's hurtboxes were not found, so the ones of the Brawl character stay.")
 		return
 	}
 	v.Set.SetHurtboxes(list)
@@ -176,9 +176,9 @@ func (v *Moves) finish() {
 		ev := append([]Event{brawl.E(0x0C060000)}, plainSpecial(ground, air)...)
 		v.Set.SetAction(finalSmash, ev, []Event{brawl.E(0x0C070000)})
 		if hits == 0 {
-			v.say("Final Smash: plays the start of the Smash 4 one but doesn't hit")
+			v.left("%s only plays the start of the Smash 4 one, and doesn't hit.", v.title(ground))
 		} else {
-			v.say("Final Smash: only the start of the Smash 4 one, %d hitboxes", hits)
+			v.left("%s only plays the start of the Smash 4 one, with %d hitboxes.", v.title(ground), hits)
 		}
 	}
 	for s := ownSubactions; s < len(v.subs); s++ {
@@ -217,10 +217,6 @@ var otherFile = regexp.MustCompile(`^[A-Z][A-Za-z]*\d*(_en)?\.pac$`)
 
 // others writes empty versions of the files for the entrance, Final Smash and results.
 func (j *Job) others(files string) error {
-	list, err := os.ReadDir(j.Base.Dir)
-	if err != nil {
-		return err
-	}
 	skip := map[string]bool{j.Base.Moveset: true, j.Base.Motion: true}
 	if j.Base.twin != nil {
 		skip[j.Base.twin.Motion] = true
@@ -228,15 +224,14 @@ func (j *Job) others(files string) error {
 	for _, n := range j.Base.Costumes {
 		skip[n] = true
 	}
-	for _, e := range list {
-		n := e.Name()
+	for n, path := range j.Base.files {
 		if skip[n] || !strings.HasPrefix(n, "Fit"+j.Base.Name) || !otherFile.MatchString(n[3+len(j.Base.Name):]) {
 			continue
 		}
 		if strings.EqualFold(j.Base.Name, "Kirby") && !strings.Contains("KirbyEntry.pac KirbyFinal.pac KirbyFinalSpy.pac KirbyResult.pac KirbyFake.pac", n[3:]) {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(j.Base.Dir, n))
+		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}

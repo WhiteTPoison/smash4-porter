@@ -11,8 +11,11 @@ import (
 	"smash4-porter/internal/game"
 )
 
-const usage = `smash4porter <smash 4 dump> list
-smash4porter <smash 4 dump> convert [-allkeys] <character> <brawl fighter folder> <output folder>`
+const usage = `smash4porter <dump> list
+smash4porter <dump> convert [-allkeys] [-disc <fighter folder>] <character> <brawl character folder> <output folder>
+
+-allkeys  doesn't trim the animations
+-disc     the disc's fighter folder, for the files a mod leaves out`
 
 func command(args []string) int {
 	attachConsole()
@@ -29,15 +32,27 @@ func command(args []string) int {
 		return fail(err)
 	}
 	defer g.Close()
-	all := len(args) > 2 && args[2] == "-allkeys"
-	if all {
-		args = append(args[:2:2], args[3:]...)
+	set := loadSettings()
+	convert.Disc = set.Disc
+	all := false
+	for len(args) > 3 && strings.HasPrefix(args[2], "-") {
+		switch args[2] {
+		case "-allkeys":
+			all = true
+			args = append(args[:2:2], args[3:]...)
+		case "-disc":
+			convert.Disc = args[3]
+			args = append(args[:2:2], args[4:]...)
+		default:
+			fmt.Fprintln(os.Stderr, usage)
+			return 2
+		}
 	}
 	switch {
 	case args[1] == "list":
 		var names []string
 		for n := range fighter.List(g) {
-			names = append(names, n)
+			names = append(names, fmt.Sprintf("%-14s%s", n, fighter.FullName(n)))
 		}
 		sort.Strings(names)
 		fmt.Println(strings.Join(names, "\n"))
@@ -46,11 +61,19 @@ func command(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-		f, err := fighter.Load(g, args[2], 0)
+		who := ""
+		for n := range fighter.List(g) {
+			if strings.EqualFold(n, args[2]) || strings.EqualFold(fighter.FullName(n), args[2]) {
+				who = n
+			}
+		}
+		if who == "" {
+			return fail(fmt.Errorf("The dump has no character called %s. Use list to see the names.", args[2]))
+		}
+		f, err := fighter.Load(g, who, 0)
 		if err != nil {
 			return fail(err)
 		}
-		set := loadSettings()
 		if p, ok := set.Parts[f.Name]; ok {
 			f.Parts = p
 		}
@@ -64,7 +87,10 @@ func command(args []string) int {
 		if err = j.Run(); err != nil {
 			return fail(err)
 		}
-		fmt.Println(strings.Join(j.Notes, "\n"))
+		if len(j.Todo) > 0 {
+			fmt.Println("\nLeft to do by hand:")
+			fmt.Println("- " + strings.Join(j.Todo, "\n- "))
+		}
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		return 2

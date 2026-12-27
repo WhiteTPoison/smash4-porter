@@ -4,10 +4,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"image/png"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,7 +32,8 @@ type Base struct {
 	path   []*brawl.Entry
 	kept   []*brawl.Res
 	clips  []*brawl.Res
-	twin   *Base // the other motion file, when a mod brings one under another name
+	files  map[string]string // where each file is
+	twin   *Base             // the other motion file, when a mod brings one under another name
 }
 
 var baseFile = regexp.MustCompile(`(?i)^Fit([A-Za-z]+?)(MotionEtc|Motion)\.pac$`)
@@ -39,23 +41,23 @@ var costumeFile = regexp.MustCompile(`(?i)^(\d\d|\d\d_en|Dark|Spy|Spy\d\d|Alt[A-
 
 func OpenBase(dir string) (*Base, error) {
 	b := &Base{Dir: dir}
-	list, err := os.ReadDir(dir)
-	if err != nil {
+	var err error
+	if b.files, err = gather(dir); err != nil {
 		return nil, err
 	}
-	for _, e := range list {
-		if m := baseFile.FindStringSubmatch(e.Name()); m != nil {
+	list := slices.Sorted(maps.Keys(b.files))
+	for _, n := range list {
+		if m := baseFile.FindStringSubmatch(n); m != nil {
 			if b.Motion != "" {
-				b.twin = &Base{Motion: b.Motion}
+				b.twin = &Base{Motion: b.Motion, files: b.files}
 			}
-			b.Name, b.Motion = m[1], e.Name()
+			b.Name, b.Motion = m[1], n
 		}
 	}
 	if b.Motion == "" {
-		return nil, errors.New("That folder has no FitXxxMotionEtc.pac. Pick a character's folder from an extracted Brawl disc, such as fighter\\mario.")
+		return nil, errors.New("That folder has no FitXxxMotionEtc.pac. It has to be a character's folder from an extracted Brawl disc, such as fighter\\mario.")
 	}
-	for _, e := range list {
-		n := e.Name()
+	for _, n := range list {
 		if len(n) < 3+len(b.Name) || !strings.EqualFold(n[:3+len(b.Name)], "Fit"+b.Name) {
 			continue
 		}
@@ -71,9 +73,9 @@ func OpenBase(dir string) (*Base, error) {
 		return nil, fmt.Errorf("That folder is missing Fit%s.pac or its costumes (Fit%s00.pac).", b.Name, b.Name)
 	}
 	if !strings.HasSuffix(b.Costumes[0], "00.pac") {
-		return nil, fmt.Errorf("That folder has no Fit%s00.pac, so it looks like part of a mod. Copy the character's folder from the disc, put the mod's files over it, and open that.", b.Name)
+		return nil, fmt.Errorf("That folder has no Fit%s00.pac, so it looks like part of a mod. Open the fighter folder of the Brawl disc too, the rest comes from there.", b.Name)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, b.Costumes[0]))
+	raw, err := os.ReadFile(b.files[b.Costumes[0]])
 	if err != nil {
 		return nil, err
 	}
@@ -97,17 +99,25 @@ func OpenBase(dir string) (*Base, error) {
 	if _, b.Bones, err = brawl.ReadModel(e.Data); err != nil {
 		return nil, fmt.Errorf("%s: %w", b.Costumes[0], err)
 	}
-	if err = b.readMotion(dir); err != nil {
+	if err = b.readMotion(); err != nil {
 		return nil, err
 	}
-	if b.twin != nil && b.twin.readMotion(dir) != nil {
+	if b.twin != nil && b.twin.readMotion() != nil {
 		b.twin = nil
+	}
+	if b.twin != nil {
+		// each can have some that the other doesn't
+		for i, s := range b.twin.Slots {
+			if !slices.ContainsFunc(b.Slots, func(x Slot) bool { return x.Name == s.Name }) {
+				b.Slots, b.clips = append(b.Slots, s), append(b.clips, b.twin.clips[i])
+			}
+		}
 	}
 	return b, nil
 }
 
-func (b *Base) readMotion(dir string) error {
-	raw, err := os.ReadFile(filepath.Join(dir, b.Motion))
+func (b *Base) readMotion() error {
+	raw, err := os.ReadFile(b.files[b.Motion])
 	if err != nil {
 		return err
 	}
@@ -211,7 +221,8 @@ type Job struct {
 	Base     *Base
 	Out      string
 	Progress func(step string, done float64)
-	Notes    []string
+	Notes    []string // about the conversion
+	Todo     []string // what is left to do by hand
 	Edits    Edits
 	Swaps    Swaps
 	AllKeys  bool // leave the animations for the user to trim
@@ -227,6 +238,7 @@ type size struct {
 }
 
 func (j *Job) note(f string, a ...any) { j.Notes = append(j.Notes, fmt.Sprintf(f, a...)) }
+func (j *Job) left(f string, a ...any) { j.Todo = append(j.Todo, fmt.Sprintf(f, a...)) }
 
 func UsedAnims(slots []Slot) (out []string) {
 	seen := map[string]bool{}
@@ -279,7 +291,7 @@ func (j *Job) Run() error {
 		m = Build(j.F, anims, opt)
 	}
 	if len(m.Dropped) > 0 {
-		j.note("Left out, to keep the model small enough: %s.", strings.Join(m.Dropped, ", "))
+		j.note("Meshes left out to keep the model small enough: %s.", strings.Join(m.Dropped, ", "))
 	}
 
 	tol := Fine
@@ -337,12 +349,12 @@ func (j *Job) Run() error {
 	j.Over = max(0, len(motion)-limit)
 	switch {
 	case j.AllKeys && j.Over > 0:
-		j.note("%s has every keyframe and is %d KB. The game has room for %d KB, so %d KB has to go before it loads. The sizes are at the end of this file.",
+		j.left("%s has every keyframe and is %d KB. The game has room for %d KB, so %d KB has to go before it loads. The sizes are at the end of this file.",
 			j.Base.Motion, len(motion)>>10, limit>>10, (j.Over+1023)>>10)
 	case j.AllKeys:
 		j.note("%s has every keyframe and is %d KB, which fits in the game's %d KB.", j.Base.Motion, len(motion)>>10, limit>>10)
 	case j.Over > 0:
-		j.note("The animation file is %d KB, over the %d KB limit.", len(motion)>>10, limit>>10)
+		j.left("%s is %d KB, over the %d KB the game has room for. Remove keys or animations from it in BrawlCrate.", j.Base.Motion, len(motion)>>10, limit>>10)
 	}
 	if err := os.WriteFile(filepath.Join(files, j.Base.Motion), motion, 0o644); err != nil {
 		return err
@@ -358,7 +370,7 @@ func (j *Job) Run() error {
 	var guesses, swaps []string
 	for _, s := range slots {
 		if s.Swap != nil {
-			swaps = append(swaps, fmt.Sprintf("%s (%s from %s)", s.Name, s.Swap.Name, filepath.Base(s.Swap.Folder)))
+			swaps = append(swaps, fmt.Sprintf("%s (%s from %s)", s.Name, s.Swap.Name, fighter.FullName(filepath.Base(s.Swap.Folder))))
 		}
 		if s.Guess {
 			guesses = append(guesses, s.Name)
@@ -381,6 +393,7 @@ func (j *Job) Run() error {
 		return err
 	}
 	j.Notes = append(j.Notes, v.Log...)
+	j.Todo = append(j.Todo, v.Todo...)
 	j.shadow = m.ShadowBones()
 	set.SetShadowBones(j.shadow)
 	raw, err := brawl.Blank(set.Save(), j.rename())
@@ -419,7 +432,7 @@ func (j *Job) Run() error {
 				bad = fmt.Errorf("%s: %w", o.file, err)
 			}
 			if note != "" {
-				j.Notes = append(j.Notes, note)
+				j.Todo = append(j.Todo, note)
 			}
 			done++
 			j.Progress("Converting costumes", 0.55+0.35*float64(done)/float64(len(list)))
@@ -483,16 +496,16 @@ func (j *Job) wardrobe() (list []outfit) {
 func (j *Job) wardrobeNotes(list []outfit) {
 	var in, out []string
 	for _, o := range list {
-		s := fmt.Sprintf("%s is costume %d", o.file, o.costume+1)
+		s := fmt.Sprintf("%s is %d", strings.TrimSuffix(o.file[3+len(j.Base.Name):], ".pac"), o.costume+1)
 		if o.spare {
 			out = append(out, s)
 		} else {
 			in = append(in, s)
 		}
 	}
-	j.note("%s.", strings.Join(in, ", "))
+	j.note("Which Smash 4 costume each Fit%s costume is: %s.", j.Base.Name, strings.Join(in, ", "))
 	if len(out) > 0 {
-		j.note("%s has no slots for the rest, which are in \"%s\": %s.", j.Base.Name, spares, strings.Join(out, ", "))
+		j.left("Add the rest of the costumes if you want them. %s has no slots for those, so they are in \"%s\": %s.", fighter.FullName(j.Base.Name), spares, strings.Join(out, ", "))
 	}
 }
 
@@ -509,7 +522,7 @@ func (j *Job) costume(m *Model, o outfit) (note string, err error) {
 	if o.spare {
 		dir = filepath.Join(j.Out, spares)
 	}
-	raw, err := os.ReadFile(filepath.Join(j.Base.Dir, o.from))
+	raw, err := os.ReadFile(j.Base.files[o.from])
 	if err != nil {
 		return
 	}
@@ -558,7 +571,7 @@ func (j *Job) costume(m *Model, o outfit) (note string, err error) {
 		over := rest + len(body) + len(skin) - limit
 		if over <= 0 || try == 4 {
 			if over > 0 {
-				note = fmt.Sprintf("%s is %d KB over the size limit.", file, over>>10)
+				note = fmt.Sprintf("%s is %d KB over the size limit. Make its textures smaller in BrawlCrate.", file, over>>10)
 			}
 			break
 		}
@@ -584,7 +597,7 @@ func (j *Job) costume(m *Model, o outfit) (note string, err error) {
 		return
 	}
 	pcs := func(s string) string { return strings.TrimSuffix(s, filepath.Ext(s)) + ".pcs" }
-	if _, e := os.Stat(filepath.Join(j.Base.Dir, pcs(o.from))); e == nil {
+	if j.Base.files[pcs(o.from)] != "" {
 		err = os.WriteFile(filepath.Join(dir, pcs(file)), brawl.Compress(out), 0o644)
 	}
 	return
@@ -614,7 +627,9 @@ func (j *Job) sounds() {
 			}
 		}
 	}
-	j.note("%d sounds saved as .wav. The game doesn't play them until you put them in a sound bank.", n)
+	if n > 0 {
+		j.left("Put the sounds in and use them in the moveset. The %d in \"sounds\" are .wav files, sorted like in Smash 4: snd_se is the moves, snd_vc is the voice, and ouen is the crowd's chant.", n)
+	}
 }
 
 func wav(s sm4.Sound) []byte {
@@ -636,68 +651,4 @@ func wav(s sm4.Sound) []byte {
 		b = le.AppendUint16(b, uint16(v))
 	}
 	return b
-}
-
-var artFile = regexp.MustCompile(`(?i)^(chr|stock)_\d+_(\w+?)_\d\d\.nut$`)
-
-func (j *Job) pictures() {
-	n := 0
-	for _, p := range j.Game.List("ui/") {
-		m := artFile.FindStringSubmatch(filepath.Base(p))
-		if m == nil || !strings.EqualFold(m[2], j.F.Name) {
-			continue
-		}
-		d, err := j.Game.Read(p)
-		if err != nil {
-			continue
-		}
-		t, err := sm4.Textures(d)
-		if err != nil {
-			continue
-		}
-		dir := filepath.Join(j.Out, "pictures")
-		if os.MkdirAll(dir, 0o755) != nil {
-			return
-		}
-		for _, im := range t {
-			f, err := os.Create(filepath.Join(dir, strings.TrimSuffix(filepath.Base(p), ".nut")+".png"))
-			if err != nil {
-				return
-			}
-			if png.Encode(f, im) == nil {
-				n++
-			}
-			f.Close()
-			break
-		}
-	}
-	j.note("%d menu pictures saved as .png.", n)
-}
-
-func (j *Job) report(files string) error {
-	var b strings.Builder
-	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\r\n", a...) }
-	p("%s from Smash 4, on Brawl's %s", j.F.Name, j.Base.Name)
-	p("")
-	p("The files in %s go over the ones of the same name in fighter\\%s.", files, strings.ToLower(j.Base.Name))
-	p("")
-	p("What to know about this conversion:")
-	for _, n := range j.Notes {
-		p("- %s", n)
-	}
-	p("- The .blend files in \"%s\" have the converted model, one for each costume. Meshes that start out invisible are hidden.", blends)
-	p("- %s's props, effects and voice are gone. The converted moves use sounds that all characters share.", j.Base.Name)
-	p("- File names and a few value names inside %s still say %s, because the game looks for them.", j.Base.Moveset, j.Base.Name)
-	p("- Kirby's copy of %s is not changed.", j.Base.Name)
-	if j.AllKeys {
-		p("")
-		p("BrawlCrate uses up to three times the room for each key in an animation you edit, so go by the size of the saved file.")
-		p("")
-		p("Animations in %s, largest first:", j.Base.Motion)
-		sort.SliceStable(j.sizes, func(a, b int) bool { return j.sizes[a].bytes > j.sizes[b].bytes })
-		for _, s := range j.sizes {
-			p("%7.1f KB  %s", float64(s.bytes)/1024, s.name)
-		}
-	}
-	return os.WriteFile(filepath.Join(j.Out, "notes.txt"), []byte(b.String()), 0o644)
 }

@@ -4,6 +4,7 @@ go 1.27.0
 
 require (
 	github.com/klauspost/compress v1.21.0
+	golang.org/x/image v0.36.0
 	modernc.org/tk9.0 v1.80.5
 )
 
@@ -17,7 +18,6 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	golang.org/x/image v0.36.0 // indirect
 	golang.org/x/net v0.50.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	modernc.org/fileutil v1.4.0 // indirect

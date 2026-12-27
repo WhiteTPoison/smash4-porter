@@ -12,6 +12,8 @@ import (
 type settings struct {
 	Game  string                   `json:"smash4"`
 	Base  string                   `json:"brawl"`
+	Disc  string                   `json:"brawl_fighters"`
+	Mod   string                   `json:"mod_fighters"`
 	Out   string                   `json:"output"`
 	Keys  bool                     `json:"all_keyframes"`
 	Parts map[string]fighter.Parts `json:"meshes"`
@@ -33,6 +35,9 @@ func settingsFile() string {
 func loadSettings() (s settings) {
 	if b, err := os.ReadFile(settingsFile()); err == nil {
 		json.Unmarshal(b, &s)
+	}
+	if s.Disc == "" && s.Base != "" {
+		s.Disc = filepath.Dir(s.Base)
 	}
 	if s.Parts == nil {
 		s.Parts = map[string]fighter.Parts{}
